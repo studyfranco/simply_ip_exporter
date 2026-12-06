@@ -8,7 +8,7 @@ cargo clippy --version
 
 cargo fmt --all -- --check
 cargo clippy --all-targets -- -D warnings
-cargo test | awk '
+cargo test --locked | awk '
     { print }
     /^test result:/ {
         summaries++
@@ -23,3 +23,6 @@ cargo test | awk '
 '
 cargo audit --deny warnings
 bash -n scripts/test_e2e.sh
+bash -n scripts/verify_convergence.sh
+PYTHONDONTWRITEBYTECODE=1 python3 -B -m py_compile tests_blackbox/*.py
+./scripts/verify_req_traceability.sh

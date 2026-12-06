@@ -1,6 +1,6 @@
 # Simply IP Exporter - AI Agent Context & Directives
 
-See [GOALS.md](GOALS.md) for the mission, security invariants and deployment network boundary. See [use-ip-exporter](.agents/skills/use-ip-exporter/SKILL.md) for the operational agent skill.
+See [docs/INDEX.md](docs/INDEX.md) for the indexed documentation map, [docs/specs/GOALS.md](docs/specs/GOALS.md) for the mission, security invariants and deployment network boundary, [docs/specs/FEATURES.md](docs/specs/FEATURES.md) for the STDD `REQ-XXX` catalog, and [use-ip-exporter](.agents/skills/use-ip-exporter/SKILL.md) for the operational agent skill.
 
 Hello AI Agent! You are assisting with the development of `simply_ip_exporter`. Read and strictly adhere to these guidelines before inspecting or writing any code.
 
@@ -8,11 +8,13 @@ Hello AI Agent! You are assisting with the development of `simply_ip_exporter`. 
 
 ## 📄 Document & Context Hierarchy
 
-To keep this context clean and modular, responsibilities are split across three files:
-1. **`AGENT.MD`** *(This file)*: Core architectural rules, security constraints, documentation standards, and testing directives.
-2. **`SCHEMA.MD`**: Official Database Schema, SeaORM Entity relations, M:N RBAC definitions, and Enum specifications.
-3. **`AGENT_NOTES.MD`**: Agent worklog. You MUST update this file with architectural decisions, progress notes, or pending tasks after completing significant modifications.
-4. **`example/`**: Live checkouts of the wider ecosystem's sibling projects (`simply_ip_vault`, `simply_hook_executor`, `simply_ip_sync`, and any later additions) — reference material for security, structural, and testing-strategy parity, not a dependency of this crate. **Read [Peer Repository Synchronization](#-peer-repository-synchronization) before reading anything in here.**
+Only `README.md` and `AGENT.MD` live at the repository root. All durable project documentation lives under `docs/` indexed by **`docs/INDEX.md`**:
+1. **`docs/INDEX.md`**: Role-oriented index linking every durable document in the repository.
+2. **`AGENT.MD`** *(This file)*: Core architectural rules, security constraints, documentation standards, and testing directives.
+3. **`docs/specs/GOALS.md`** & **`docs/specs/FEATURES.md`**: Mission, network isolation boundary, and active `REQ-XXX` specs with Gherkin scenarios.
+4. **`docs/contracts/`**: `API_REFERENCE.md`, `SCHEMA.MD`, `RBAC_MODEL.md`, and `UI_CONTRACT.md`.
+5. **Zero working `.md` files in Git**: Session notes, audit/comparison/convergence/plan reports must NEVER be written or committed in Git — store them off-repo in session scratch/artifacts only.
+6. **`example/`**: Live checkouts of the wider ecosystem's sibling projects (`simply_ip_vault`, `simply_hook_executor`, `simply_ip_sync`, and any later additions) — reference material for security, structural, and testing-strategy parity, not a dependency of this crate. **Read [Peer Repository Synchronization](#-peer-repository-synchronization) before reading anything in here.**
 
 ---
 
@@ -27,12 +29,11 @@ They are what `scripts/verify_convergence.sh` compares against and what every co
 one security architecture, implemented independently in each codebase rather than via a shared
 library. That ecosystem's structural and security convergence historically originated with two
 foundational sibling projects, `simply_ip_vault` and `simply_hook_executor` — the pair
-`RBAC_MODEL.md` is scoped to, and the first two services to establish the `CANONICAL_V1` HMAC
+`docs/contracts/RBAC_MODEL.md` is scoped to, and the first two services to establish the `CANONICAL_V1` HMAC
 scheme, the `SecretCipher` secrets-at-rest envelope, and the boot-time `MasterPin` pattern this crate
 also implements. The ecosystem has since scaled: `simply_ip_sync` and `simply_ip_exporter` itself
 are later members, each implementing a deliberate, documented subset or extension of the founding
-model rather than copying it wholesale (see `AGENT_NOTES.MD` for this crate's own "two-tier, not
-three" deviation).
+model rather than copying it wholesale (using this crate's "two-tier, not three" model).
 
 Every sibling project checked out under `example/` — currently `simply_ip_vault`,
 `simply_hook_executor`, and `simply_ip_sync`, and any further services the ecosystem grows to
@@ -43,14 +44,10 @@ include — serves the same three purposes for an agent working in this reposito
   concern, surfacing gaps or regressions neither codebase's own test suite would catch alone.
 - **Architectural alignment.** Module layout, naming conventions, and error-handling shape are
   expected to converge across the ecosystem where the underlying concern is shared, and to diverge
-  only where the service's actual domain differs. `STRUCTURAL_CONVERGENCE_REPORT.md` is the
-  standing record of how well that currently holds.
+  only where the service's actual domain differs.
 - **Testing-strategy comparison.** Peer test suites (dedicated concurrency/contract tests,
   source-hygiene scanners, `verify_convergence.sh`/`test_e2e.sh` harnesses) are a live source of
-  patterns this crate's own suite may be missing, and vice versa — convergence is not assumed to
-  flow only from the founding pair outward; a later project can and does improve on a founder's
-  pattern (see `SECURITY_COMPARISON_REPORT.md`'s and `STRUCTURAL_CONVERGENCE_REPORT.md`'s executive
-  verdicts for current examples in both directions).
+  patterns this crate's own suite may be missing, and vice versa.
 
 `example/` is reference material for all three purposes, never a dependency of this crate's build,
 and never a target of this crate's own commits — see **Rules** below.
@@ -75,11 +72,11 @@ directory that contains a `.git` — see that script for the graceful offline-mo
 ### Rules
 
 - **Pull first, read second.** Not "pull if it looks stale" — staleness is invisible from inside the tree.
-- **State the revision.** A report that does not name the peer commit it audited cannot be reproduced or re-checked. Both reports in this repository carry the peer's short SHA in their header.
-- **A failed pull is reportable, not ignorable.** If the remote is unreachable, say so in the report and name the local `HEAD` being analysed instead. Silent analysis of an unknown revision is the thing this section exists to prevent.
-- **Never commit the peer.** `example/` is `.gitignore`d. Reports about the peer belong in this repository; the peer's own code does not.
+- **State the revision.** Any analysis note covering a peer commit should name that peer's short SHA so findings stay reproducible (stored strictly off-repo in session scratch/artifacts).
+- **A failed pull is reportable, not ignorable.** If the remote is unreachable, say so in off-repo notes and name the local `HEAD` being analysed instead. Silent analysis of an unknown revision is the thing this section exists to prevent.
+- **Never commit the peer or working reports.** `example/` is `.gitignore`d; analysis/comparison reports belong in off-repo session scratch/artifacts rather than Git.
 - **Read-only.** Never modify, stage, or commit inside a peer checkout. `git pull --ff-only` is the only write this repository's tooling performs there.
-- **A bug found in a peer is a report, not a fix.** If auditing a peer checkout turns up a real defect, write it up in `AGENT_NOTES.MD` (with the peer's commit SHA) and stop there — do not patch, and do not carry the fix into this crate's own `src/` unless this crate has the identical bug independently. See `AGENT_NOTES.MD`'s 2026-08-17 (session 2) entry for the current list of `simply_ip_sync` findings reported this way.
+- **A bug found in a peer is a report, not a fix.** If auditing a peer checkout turns up a real defect, record it in off-repo session notes (with the peer's commit SHA) and stop there — do not patch a peer, and do not carry code into `src/` unless this crate independently shares the defect.
 
 ---
 
@@ -116,13 +113,13 @@ To protect the underlying storage hardware, **IP records are kept strictly in-me
   2. **Full Daily Sync (24 Hours):** Once every 24 hours, clear the in-memory state for the feed and execute a full query (`GET /api/ips?groups=g1,g2`) to prevent state drift or orphaned deleted records.
 - **Vault API Contract (Commit 6ca29ab Alignment):**
   - **Restrict-not-Reject:** Queries with `include_deleted=true` return HTTP 200 with soft-deleted records (`is_deleted: true`, `deleted_at: ...`) for authorized groups. Restricted or unknown groups are silently filtered out by the Vault (no `403` error).
-  - **Timestamp Serialization:** All timestamp fields (`created_at`, `last_seen_at`, `deleted_at`) arrive as UTC Naive ISO-8601 strings (e.g. `"2026-08-11T10:26:46"`). Use `time::PrimitiveDateTime` for UTC values and the shared timestamp serde adapter for naive ISO-8601 and RFC 3339 input. Preserve the Unix-seconds `since` value sent to Vault. `last_seen_at` is the field `since`/`max_age` are scoped against (2026-10-12, peer commit `e96ed75`) — Vault's `GET /api/ips` no longer returns `updated_at` at all; see `AGENT_NOTES.MD`.
+  - **Timestamp Serialization:** All timestamp fields (`created_at`, `last_seen_at`, `deleted_at`) arrive as UTC Naive ISO-8601 strings (e.g. `"2026-08-11T10:26:46"`). Use `time::PrimitiveDateTime` for UTC values and the shared timestamp serde adapter for naive ISO-8601 and RFC 3339 input. Preserve the Unix-seconds `since` value sent to Vault. `last_seen_at` is the field `since`/`max_age` are scoped against (peer commit `e96ed75` removed `updated_at` from Vault's `GET /api/ips`).
 - **Fallbacks & Fault Tolerance:** If `simply_ip_vault` is offline or unreachable during a refresh cycle, `simply_ip_exporter` continues serving the existing in-memory cached list to public clients while logging a warning.
 
 ### 2. Public Feed Exposure (`/feed/v1/<token_secret>/list.txt`)
 
 - **Authentication:** Unauthenticated in terms of HTTP headers. Security is established via unique 128-bit entropy URL secret tokens (`<token_secret>`).
-- **Network Filtering (`bound_ips`):** Optional CIDR/IP/hostname filtering per endpoint (and, identically, per API key). Requests originating from outside configured `bound_ips` receive `403 Forbidden`. A hostname entry (2026-08-25, `bound_ips.rs`) is resolved at request time through the same `dns_cache::DnsResolver` cache `TRUSTED_PROXIES` hostnames use — one shared instance (`AppState::dns_resolver`, cloned from `TrustedProxies::dns_resolver()`), not a second implementation; see below and `AGENT_NOTES.MD`.
+- **Network Filtering (`bound_ips`):** Optional CIDR/IP/hostname filtering per endpoint (and, identically, per API key). Requests originating from outside configured `bound_ips` receive `403 Forbidden`. A hostname entry (`bound_ips.rs`) is resolved at request time through the same `dns_cache::DnsResolver` cache `TRUSTED_PROXIES` hostnames use — one shared instance (`AppState::dns_resolver`, cloned from `TrustedProxies::dns_resolver()`), not a second implementation.
 - **In-Memory Anti-DoS / Rate Limiting:**
   - Restrict public queries per client source IP (e.g., maximum 1 request every 2 minutes per IP).
   - Track client IPs using an in-memory bounded LRU / map with a hard ceiling (`MAX_TRACKED_IPS = 10000`) to prevent memory exhaustion under IP spoofing attacks. Excess attempts receive `429 Too Many Requests`.
@@ -157,7 +154,7 @@ To protect the underlying storage hardware, **IP records are kept strictly in-me
 - `TRUSTED_PROXIES` entries may be a literal address, a CIDR range, **or a hostname/Docker
   container name** (2026-08-19, e.g. `proxy.example.test`), resolved via DNS
   (`config::TrustedProxies`, ported from `example/simply_ip_vault`/`example/simply_hook_executor`'s
-  identical design — see `AGENT_NOTES.MD`). A well-formed hostname is accepted **whether or not it
+  identical design). A well-formed hostname is accepted **whether or not it
   currently resolves**; only a genuinely unparseable entry (not an address, not a CIDR, not shaped
   like a hostname) is fatal at startup. An unresolvable hostname is not trusted until it resolves
   (fails closed, per-entry, not service-wide) and is retried in the background: once immediately at
@@ -197,15 +194,14 @@ To protect the underlying storage hardware, **IP records are kept strictly in-me
 
 This is a deliberate scope boundary, not an unfinished migration toward the fuller model. `example/`
 peers `simply_ip_vault` and `simply_hook_executor` implement a three-tier Master/Parent/Daughter
-model with M:N per-resource group permissions (`RBAC_MODEL.md`, scoped to those two projects
+model with M:N per-resource group permissions (`docs/contracts/RBAC_MODEL.md`, scoped to those two projects
 specifically) because their domains need it: multiple tenants sharing partial, overlapping access to
 the same managed resources. `simply_ip_exporter` has no such requirement — it is a **single-purpose
 feed exposition daemon**. Every endpoint has exactly one owner at a time (`endpoints.owner_key_id`);
 there is no concept of two keys jointly administering the same endpoint with different verbs, no
 delegated-grant mechanism to reason about, and therefore no R1–R7-style conjunction rules for a third
 tier to enforce. Adding one would mean building and maintaining an authorization surface with no
-present requirement driving its shape — see `STRUCTURAL_CONVERGENCE_REPORT.md`'s note that this
-divergence from the wider ecosystem is domain-justified, not a gap.
+present requirement driving its shape (this divergence from the wider ecosystem is domain-justified, not a gap).
 
 `src/api/guards.rs` exists despite the small RBAC surface for the same reason three of four
 `example/` peers already centralize their own authorization decisions: reviewability. It holds
@@ -241,7 +237,7 @@ being renamed or deleted with no signal at all; the only place that's ever recon
 `groups::spawn_group_permission_cleanup_worker`, a background task (once at boot, then monthly) that
 removes a grant only after a live call to Vault's group list *succeeds* and shows the group is
 genuinely gone — an unreachable or failed Vault call skips that cycle entirely rather than deleting
-everything on the assumption an absent answer means an absent group. See `SCHEMA.MD` §4 for the full
+everything on the assumption an absent answer means an absent group. See `docs/contracts/SCHEMA.MD` §4 for the full
 column reference.
 
 ### Endpoint ownership: transfer and the `DELETE /api/keys/{id}` conflict
@@ -267,13 +263,13 @@ An endpoint's `owner_key_id` is a single, exclusive pointer, reassignable in two
     `400 Bad Request`, checked *inside* the transaction so the check and the write it gates observe
     a consistent snapshot.
   - This is why `endpoints.owner_key_id` being `ON DELETE SET NULL` at the schema level (see
-    `SCHEMA.MD`) is a *backstop*, not the primary mechanism: the API path above is what a normal
+    `docs/contracts/SCHEMA.MD`) is a *backstop*, not the primary mechanism: the API path above is what a normal
     admin-driven deletion goes through, and it never lets ownership silently fall through to `NULL`
     without the caller either being told first (`409`) or explicitly redirecting it (`reassign_to`).
 
 ### Multi-backend readiness (SQLite, PostgreSQL, MariaDB)
 
-`SCHEMA.MD`/AGENT.MD historically describe this crate's configuration store as SQLite-exclusive in
+`docs/contracts/SCHEMA.MD`/`AGENT.MD` historically describe this crate's configuration store as SQLite-exclusive in
 practice, but every query, migration, and transaction in `src/` is written to be portable regardless:
 
 - All queries, migrations, and transactions go through SeaORM's entity/query/schema builders (`ActiveModel::update`, `Entity::update_many().col_expr(...)`, `Entity::delete_by_id`, `SchemaManager::has_index`, `Table::alter().add_column(...)`) or `db.transaction`/`begin()`/`commit()` — never a hand-assembled, backend-specific SQL string. `tests/source_hygiene.rs` enforces zero raw SQL across `src/` and `src/migration/` (except at most a single `"SELECT 1"` healthcheck in `src/db.rs`, currently unused).
@@ -303,9 +299,8 @@ All embedded SPA views in `static/{index.html,style.css,app.js}` adhere to the e
 
 Every migration file is named `m<YYYYMMDD>_<HHMMSS>_<migration_name>.rs`: an `m` prefix, an 8-digit
 UTC date, an underscore, a 6-digit UTC time-of-day, an underscore, and a `snake_case` description.
-Both of this crate's current migrations — `m20260811_115204_initial_schema.rs` and
-`m20260811_152352_add_audit_logs.rs` — carry their real authorship timestamp (derived from git
-history at the time each was renamed into this form; see `AGENT_NOTES.MD`, 2026-08-19).
+Both of this crate's historical initial migrations (`m20260811_115204_initial_schema.rs` and
+`m20260811_152352_add_audit_logs.rs`) carry their authorship timestamps directly in their filenames.
 
 A 6-digit segment that is instead a plain monotonic sequence counter (`000001`, `000002`, …) — the
 shape `sea-orm-cli migrate generate` produces by default, and what every other project in the wider
@@ -319,9 +314,8 @@ just to convert its shape (see below).
 ### Renaming an already-generated migration is forbidden (outside a narrow, explicit exception)
 
 **Never rename, renumber, or reorder a migration file that has already been committed**, with one
-narrow exception: this crate has not yet reached a real deployment, and its owner explicitly
-authorized a one-time rename of both existing migrations for exactly that reason (2026-08-19, see
-`AGENT_NOTES.MD`) after this document's own prior wording had declined the same request on safety
+narrow exception: this crate had not yet reached a real deployment, and its owner explicitly
+authorized that one-time rename on the two initial migrations for that reason.
 grounds. That authorization does not generalize — the reason the rule exists is unchanged and takes
 effect again the moment a real deployment exists, including this crate's own CI/test databases only
 being exempt because they are ephemeral, never because a rename is generally low-risk.
@@ -378,5 +372,5 @@ schema was designed to avoid ever needing one. This is deliberate and must not r
 All external libraries and Cargo dependencies must always be kept at their latest compatible versions:
 - **Up-to-date dependencies**: All Cargo dependencies must be actively maintained and kept at their latest compatible semver release via `cargo update`.
 - **Security audits.** Run `cargo audit --deny warnings` with zero advisory ignores.
-- **Mandatory test and CI enforcement.** The live E2E script and both GitHub workflows run `cargo update` and the strict audit before testing or building containers.
+- **Mandatory test and CI enforcement.** `.github/workflows/ci.yml` runs the strict audit (`cargo audit --deny warnings`), `cargo clippy --all-targets -- -D warnings`, `cargo test --locked` (via `./scripts/pre_push.sh`), STDD traceability checks (`./scripts/verify_req_traceability.sh`), and `tests_blackbox/run_blackbox.py --build`. The live `scripts/test_e2e.sh` runner also verifies `cargo audit` before executing end-to-end checks.
 - **Before pushing.** Run `./scripts/pre_push.sh`. Enable the repository hook with `git config core.hooksPath .githooks` so `.githooks/pre-push` runs the same gate automatically.

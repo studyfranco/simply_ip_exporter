@@ -1,11 +1,9 @@
 /* Simply IP Exporter — KDE Plasma-inspired Dark Theme */
 /* Design tokens and component styles harmonized with example/simply_ip_vault and
-   example/simply_hook_executor (byte-identical :root tokens between those two — see
-   AGENT_NOTES.MD). Ported values and class conventions directly, including vault's tab-nav
-   page-separation and div-based modal-overlay mechanism; component set otherwise trimmed to what
-   this crate's simpler two-tier, three-tab dashboard (Endpoints, API Keys, Audit Logs, plus the
-   login screen) actually uses — no IP-group or webhook machinery, which this crate's domain has no
-   equivalent of. */
+   example/simply_hook_executor (byte-identical :root tokens). Ported values and class conventions
+   directly, including tab-nav page-separation, Breeze Dark #383e45/#565b63 surfaces, .identity-pill
+   header styling, and the div-based modal-overlay mechanism tailored to Endpoints, API Keys,
+   System Settings, and Audit Logs. */
 
 :root {
     --bg-main: #232629;
@@ -74,11 +72,9 @@ body {
 @keyframes fadeIn {
     from {
         opacity: 0;
-        transform: translateY(6px);
     }
     to {
         opacity: 1;
-        transform: translateY(0);
     }
 }
 
@@ -199,8 +195,8 @@ body {
 }
 
 .login-card {
-    background-color: var(--bg-form);
-    border: 1px solid var(--border);
+    background-color: #383e45;
+    border: 1px solid #565b63;
     border-radius: var(--radius-lg);
     padding: 2.5rem 2rem;
     margin: auto;
@@ -1106,6 +1102,53 @@ input[type='checkbox']:checked::after {
     border: 1px solid var(--border);
 }
 
+.identity-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.3rem 0.75rem;
+    border-radius: 100px;
+    font-size: 0.8rem;
+    font-weight: 600;
+    background-color: rgba(61, 174, 233, 0.12);
+    color: var(--highlight);
+    border: 1px solid rgba(61, 174, 233, 0.3);
+    white-space: nowrap;
+}
+
+.identity-pill-master {
+    background-color: rgba(28, 220, 154, 0.15);
+    color: var(--accent);
+    border-color: rgba(28, 220, 154, 0.35);
+}
+
+.identity-pill-parent {
+    background-color: rgba(61, 174, 233, 0.15);
+    color: var(--highlight);
+    border-color: rgba(61, 174, 233, 0.35);
+}
+
+.identity-pill-daughter {
+    background-color: rgba(161, 169, 177, 0.12);
+    color: var(--text-muted);
+    border-color: rgba(161, 169, 177, 0.3);
+}
+
+.identity-pill-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background-color: currentColor;
+    flex-shrink: 0;
+}
+
+.identity-pill-name {
+    color: var(--text-main);
+    font-weight: 500;
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+}
+
 /* Granted rights badge — matches simply_ip_sync. */
 .badge-scope {
     background-color: rgba(28, 220, 154, 0.1);
@@ -1215,8 +1258,7 @@ input[type='checkbox']:checked::after {
 /* ─── Modals ────────────────────────────────────────────── */
 /* Ported from example/simply_ip_vault's own div-based .modal-overlay/.modal-card mechanism —
    plain elements shown/hidden by toggling `.hidden`, closed on backdrop click or Escape (wired in
-   app.js), rather than the native <dialog> element this crate used before. See AGENT_NOTES.MD for
-   the earlier native-<dialog> attempt and why it was replaced. */
+   app.js), rather than a native <dialog> element. */
 .modal-overlay {
     position: fixed;
     top: 0;
@@ -1242,9 +1284,9 @@ input[type='checkbox']:checked::after {
 .modal-card {
     width: 100%;
     max-width: clamp(520px, 46vw, 860px);
-    background-color: var(--bg-card);
+    background-color: #383e45;
     color: var(--text-main);
-    border: 1px solid var(--border);
+    border: 1px solid #565b63;
     border-radius: var(--radius-lg);
     padding: 1.5rem;
     box-shadow: var(--shadow-lg);
@@ -1256,7 +1298,6 @@ input[type='checkbox']:checked::after {
 }
 
 #create-key-modal .modal-card-form,
-#edit-key-modal .modal-card-form,
 #create-endpoint-modal .modal-card-form,
 #edit-endpoint-modal .modal-card-form {
     max-width: clamp(720px, 58vw, 960px);
@@ -1301,7 +1342,6 @@ input[type='checkbox']:checked::after {
    surface and widens to >= 720px on desktop, scrolling inside the card on a short window
    rather than overflowing the viewport. */
 .modal-card-form {
-    background-color: var(--bg-form);
     max-width: clamp(720px, 58vw, 960px);
     max-height: calc(100vh - 3rem);
     overflow-y: auto;

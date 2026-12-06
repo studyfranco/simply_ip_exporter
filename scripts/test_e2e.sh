@@ -577,7 +577,7 @@ check_jq "has(\"total\")" "false" "cursor follow-up envelope omits total (skips 
 # non-Master key, and must publish exactly what that key may read — no more, and without erroring on
 # the group it may not.
 #
-# Vault's "restrict-not-reject" rule (API_REFERENCE.md §GET /api/ips) is what makes the negative
+# Vault's "restrict-not-reject" rule (docs/contracts/API_REFERENCE.md §GET /api/ips) is what makes the negative
 # assertion meaningful: naming an unreadable group is NOT an error, it simply contributes nothing.
 # So the Exporter asks for all three groups and must silently receive only two groups' worth —
 # proving the exclusion happens in Vault's scoping rather than by the Exporter guessing.

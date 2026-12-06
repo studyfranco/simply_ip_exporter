@@ -265,22 +265,32 @@ async function tryLogin(apiKey, signingSecret) {
   }
 }
 
-// Strict parity with example/simply_ip_vault's own header (the user's explicit instruction): a
-// role badge only, no key name or prefix — those identify the *credential*, not something vault's
-// header shows either.
+// Renders `#current-key-tier` as a Breeze Dark `.identity-pill` carrying `.identity-pill-dot`,
+// the uppercase role badge (`MASTER` / `PARENT` / `DAUGHTER`), and `.identity-pill-name` (`me.name`).
 function renderIdentity() {
   const badge = el('current-key-tier') || el('identity-badge');
   if (badge) {
-    // Same chip as simply_ip_sync's header: tier label + a tooltip listing the global rights.
     const tier = rbacTier(me);
-    badge.textContent = tier;
-    badge.className = 'badge badge-tier badge-tier-' + tier.toLowerCase();
+    const tierLower = tier.toLowerCase();
+    badge.className = `identity-pill identity-pill-${tierLower}`;
+    const dot = document.createElement('span');
+    dot.className = 'identity-pill-dot';
+    const label = document.createElement('span');
+    label.textContent = tier.toUpperCase();
+    const children = [dot, label];
+    if (me.name) {
+      const nameEl = document.createElement('span');
+      nameEl.className = 'identity-pill-name';
+      nameEl.textContent = me.name;
+      children.push(nameEl);
+    }
+    badge.replaceChildren(...children);
     const scopes = globalScopes(me);
     badge.title = scopes.length ? `${tier} — ${scopes.join(', ')}` : `${tier} — no global rights`;
   }
 }
 
-/// The key's RBAC tier, per `RBAC_MODEL.md` §1: Master (unique), Parent (`can_manage_keys`), or
+/// The key's RBAC tier, per `docs/contracts/RBAC_MODEL.md` §1: Master (unique), Parent (`can_manage_keys`), or
 /// Daughter (neither). Same derivation and wording as simply_ip_sync's `rbacTier`.
 function rbacTier(key) {
   if (key.is_master) return 'Master';
@@ -731,12 +741,9 @@ async function deleteKey(keyId, allKeys) {
 }
 
 // Opens/closes the reassignment modal — a plain `.modal-overlay` div toggled via the `hidden`
-// class (example/simply_ip_vault's own modal mechanism), not a native <dialog>. See
-// AGENT_NOTES.MD for why: this crate briefly used a native <dialog> here, restyled to match
-// vault's visual language, and hit a real centering bug that vault's own div-based modals never
-// could (the universal `* { margin: 0 }` reset silently defeats native <dialog> centering, which
-// depends on the UA stylesheet's `margin: auto` — see the fix commit for the full story). Copying
-// vault's actual mechanism rather than re-styling a different one avoids that whole class of bug.
+// class (example/simply_ip_vault's own modal mechanism), not a native <dialog>. Native <dialog>
+// hits centering issues under the universal `* { margin: 0 }` reset; reusing vault's div-based
+// mechanism avoids that class of bug.
 function closeReassignDialog() {
   el('reassign-dialog').classList.add('hidden');
 }

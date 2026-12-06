@@ -1,6 +1,6 @@
 # simply_ip_exporter
 
-See [GOALS.md](GOALS.md) for the mission, security invariants and deployment network boundary. See [use-ip-exporter](.agents/skills/use-ip-exporter/SKILL.md) for the operational agent skill.
+See [docs/INDEX.md](docs/INDEX.md) for the role-oriented documentation map, [docs/specs/GOALS.md](docs/specs/GOALS.md) for the mission, security invariants and deployment network boundary, [docs/specs/FEATURES.md](docs/specs/FEATURES.md) for the STDD `REQ-XXX` specification catalog, and [use-ip-exporter](.agents/skills/use-ip-exporter/SKILL.md) for the operational agent skill.
 
 A high-performance DMZ proxy and public feed exporter. It periodically pulls IP records from a
 central [`simply_ip_vault`](../simply_ip_vault) instance, aggregates and sanitizes them entirely
@@ -19,7 +19,7 @@ alias-list importers.
 - [Testing](#testing)
 
 For an exhaustive per-endpoint catalogue — every route, parameter, DTO and response code — see
-[`API_REFERENCE.md`](API_REFERENCE.md).
+[`docs/contracts/API_REFERENCE.md`](docs/contracts/API_REFERENCE.md).
 
 ## Architecture
 
@@ -46,7 +46,7 @@ the network at all.
 strictly in an `Arc<RwLock<...>>` in-memory cache (`src/cache.rs`) and are **never** written to
 SQLite or disk — a restart clears the cache and the background sync worker repopulates it from
 Vault within one tick. SQLite is used exclusively for local configuration: `api_keys` (this
-service's own admin credentials) and `endpoints` (public feed route definitions). See `SCHEMA.MD`
+service's own admin credentials) and `endpoints` (public feed route definitions). See `docs/contracts/SCHEMA.MD`
 for the exact schema and `AGENT.MD` for the full architectural ruleset this service was built
 against.
 
@@ -198,7 +198,7 @@ Two tiers, per `AGENT.MD`:
 | `DELETE /api/keys/{id}/groups/{permission_id}` | Master | Revoke a previously granted Vault-group read right. |
 
 Every mutating route above (`POST`/`PUT`/`DELETE` on `/api/keys/*` and `/api/endpoints/*`) writes
-an entry to `audit_logs` after its write commits — see `SCHEMA.MD` §3. The write is not
+an entry to `audit_logs` after its write commits — see [docs/contracts/SCHEMA.MD](docs/contracts/SCHEMA.MD) §3. The write is not
 best-effort: if it fails, the request fails too, since a `200 OK` for an action the audit trail
 never recorded would be worse than an honest `500`.
 
@@ -293,3 +293,9 @@ with an explicit error rather than starting up broken, HMAC anti-replay timestam
 real-time Daughter key rotation/revocation with no restart, resilience to a Vault outage, and a full
 audit-log traversal. It needs the reference `example/simply_ip_vault` checkout, and
 `curl`/`jq`/`cargo`/`openssl` on `PATH`.
+
+## Last Update
+
+- Adopted STDD v1.3.0 (`docs/specs/FEATURES.md` `REQ-001`..`REQ-014`, `docs/contracts/UI_CONTRACT.md`, `tests_blackbox/` API + Chromium CDP browser suite, `scripts/verify_req_traceability.sh`, and multi-stage CI).
+- Organized durable documentation under `docs/` indexed by `docs/INDEX.md` (with `README.md` and `AGENT.MD` as the sole root Markdown files and zero working/scratch `.md` files in Git).
+- Applied Breeze Dark UI parity (`.identity-pill` header badge, opacity-only `fadeIn`, `#383e45`/`#565b63` login card & modal surfaces) and updated `Cargo.lock` (`pin-project-lite` `0.2.19`) for zero-ignore `cargo audit --deny warnings`.

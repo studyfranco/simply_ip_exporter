@@ -82,10 +82,7 @@ fi
 # Each check is run as its own named test, so a failure names exactly which convention was
 # violated (and where) rather than reporting one undifferentiated "tests failed".
 declare -A CHECKS=(
-    ["Zero raw SQL outside the documented exceptions"]="no_raw_sql_outside_the_documented_exceptions"
-    ["Zero hand-written DML string literals outside the documented exceptions"]="no_dml_keyword_is_hand_written_outside_the_exceptions"
-    ["No request handler ever holds a raw-SQL exemption"]="no_raw_sql_handler_is_ever_exempted"
-    ["Every raw-SQL allowlist entry still exists and is still needed"]="every_allowlisted_raw_sql_exception_still_exists_and_is_still_needed"
+    ["Zero raw SQL outside src/db.rs or migrations"]="no_raw_sql_in_src_or_migrations_except_select_1_in_db"
     ["...and the raw-SQL scanner actually detects what it looks for"]="the_raw_sql_scanner_detects_what_it_is_looking_for"
     ["Zero .unwrap()/.expect() in production code"]="no_unwrap_or_expect_in_production_code"
     ["Production/test-code boundary detection is sound"]="every_source_file_places_its_test_module_last"
@@ -93,6 +90,8 @@ declare -A CHECKS=(
     ["...and the parser actually rejects broken input"]="the_syntax_check_rejects_broken_javascript"
     ["Every el(...) id in app.js exists in index.html"]="every_dom_id_referenced_in_app_js_exists_in_index_html"
     ["...and the DOM-reference check actually rejects a missing id"]="the_dom_id_check_rejects_a_reference_to_a_nonexistent_id"
+    ["Root markdown & indexed docs/ hygiene passes"]="root_has_only_canonical_markdown_and_no_working_reports"
+    ["...and the doc hygiene check rejects working .md & unindexed docs"]="documentation_hygiene_rejects_working_reports_and_unindexed_docs"
 )
 
 log "Building the source_hygiene test binary..."
