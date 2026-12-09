@@ -531,16 +531,15 @@ impl VaultClient {
     async fn signed_get<T: DeserializeOwned>(&self, path_and_query: &str) -> Result<T, VaultError> {
         let now = time::OffsetDateTime::now_utc().unix_timestamp();
         let mut ts = now;
-        let _ = self
-            .last_timestamp
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |last| {
+        self.last_timestamp
+            .update(Ordering::Relaxed, Ordering::Relaxed, |last| {
                 let next = if now > last || last.saturating_sub(now) >= 5 {
                     now
                 } else {
-                    last + 1
+                    last.saturating_add(1)
                 };
                 ts = next;
-                Some(next)
+                next
             });
         let timestamp = ts.to_string();
         let payload = canonical_v1_payload("GET", path_and_query, &timestamp, b"");

@@ -32,7 +32,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Install cargo-audit
-        run: which cargo-audit || cargo install cargo-audit
+        run: which cargo-audit || cargo install cargo-audit --locked
 
       - name: Cargo update check
         run: cargo update

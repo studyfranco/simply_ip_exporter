@@ -29,6 +29,7 @@ jobs:
 
       - name: Dependency audit
         run: |
+          [ -f Cargo.lock ] || cargo generate-lockfile --quiet
           cargo audit --deny warnings
 
       - name: Black-box Python syntax and STDD REQ traceability check
@@ -71,9 +72,12 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends chromium-browser || sudo apt-get install -y --no-install-recommends chromium
 
+      - name: Build binary
+        run: cargo build
+
       - name: Run STDD black-box API and UI suite
         run: |
-          PYTHONDONTWRITEBYTECODE=1 CHROMIUM_NO_SANDBOX=1 python3 -B tests_blackbox/run_blackbox.py --build
+          PYTHONDONTWRITEBYTECODE=1 CHROMIUM_NO_SANDBOX=1 python3 -B tests_blackbox/run_blackbox.py
 
       - name: Verify cross-repo E2E harness syntax (requires external simply_ip_vault)
         run: |

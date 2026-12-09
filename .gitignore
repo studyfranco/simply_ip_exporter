@@ -8,4 +8,5 @@ target/*
 example/*
 __pycache__/
 *.pyc
+Cargo.lock
 
