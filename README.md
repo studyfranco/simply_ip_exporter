@@ -295,7 +295,7 @@ audit-log traversal. It needs the reference `example/simply_ip_vault` checkout, 
 `curl`/`jq`/`cargo`/`openssl` on `PATH`.
 
 ## Last Update
-
+2026-12-15
 - Adopted STDD v1.3.0 (`docs/specs/FEATURES.md` `REQ-001`..`REQ-014`, `docs/contracts/UI_CONTRACT.md`, `tests_blackbox/` API + Chromium CDP browser suite, `scripts/verify_req_traceability.sh`, and multi-stage CI).
 - Organized durable documentation under `docs/` indexed by `docs/INDEX.md` (with `README.md` and `AGENT.MD` as the sole root Markdown files and zero working/scratch `.md` files in Git).
 - Applied Breeze Dark UI parity (`.identity-pill` header badge, opacity-only `fadeIn`, `#383e45`/`#565b63` login card & modal surfaces) and updated `Cargo.lock` (`pin-project-lite` `0.2.19`) for zero-ignore `cargo audit --deny warnings`.
