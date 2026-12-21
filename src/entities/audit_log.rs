@@ -16,6 +16,7 @@ pub struct Model {
     pub api_key_id: Option<Uuid>,
     /// The acting key's name, denormalized at write time so the audit trail stays legible even
     /// after that key is deleted. A point-in-time snapshot, not a live join.
+    #[sea_orm(column_type = "Text")]
     pub api_key_name: String,
     /// The acting key's prefix, denormalized for the same reason as `api_key_name`.
     pub api_key_prefix: String,
@@ -26,6 +27,7 @@ pub struct Model {
     /// `ENDPOINT_OWNER_REASSIGN`.
     pub action: String,
     /// The resource the action targeted, e.g. `api_key:<id> (<name>)` or `endpoint:<id> (<name>)`.
+    #[sea_orm(column_type = "Text", nullable)]
     pub target_resource: Option<String>,
     /// Additional context: which fields changed, or other short human-readable detail.
     #[sea_orm(column_type = "Text", nullable)]

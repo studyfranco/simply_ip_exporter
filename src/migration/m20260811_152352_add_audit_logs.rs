@@ -49,11 +49,11 @@ impl<C: ConnectionTrait> MigrationStep<C> for Migration {
                             .primary_key(),
                     )
                     .col(ColumnDef::new(AuditLogs::ApiKeyId).uuid().null())
-                    .col(ColumnDef::new(AuditLogs::ApiKeyName).string().not_null())
+                    .col(ColumnDef::new(AuditLogs::ApiKeyName).text().not_null())
                     .col(ColumnDef::new(AuditLogs::ApiKeyPrefix).string().not_null())
                     .col(ColumnDef::new(AuditLogs::ClientIp).string().not_null())
                     .col(ColumnDef::new(AuditLogs::Action).string().not_null())
-                    .col(ColumnDef::new(AuditLogs::TargetResource).string().null())
+                    .col(ColumnDef::new(AuditLogs::TargetResource).text().null())
                     .col(ColumnDef::new(AuditLogs::Details).text().null())
                     .col(ColumnDef::new(AuditLogs::Timestamp).date_time().not_null())
                     .foreign_key(

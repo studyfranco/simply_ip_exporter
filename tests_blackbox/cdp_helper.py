@@ -20,6 +20,7 @@ import shutil
 import socket
 import struct
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.request
@@ -36,7 +37,7 @@ class CDPError(RuntimeError):
 class WebSocketClient:
     """Minimal RFC 6455 client for local ws://127.0.0.1:<port>/... endpoints."""
 
-    def __init__(self, ws_url: str, timeout: float = 15.0) -> None:
+    def __init__(self, ws_url: str, timeout: float = 45.0) -> None:
         if not ws_url.startswith("ws://"):
             raise ValueError(f"Unsupported WebSocket URL: {ws_url}")
         rest = ws_url[5:]
@@ -149,14 +150,14 @@ class WebSocketClient:
     def close(self) -> None:
         try:
             self._sock.close()
-        except OSError:
-            pass
+        except OSError as exc:
+            sys.stderr.write(f"WebSocketClient.close error: {exc}\n")
 
 
 class CDPPage:
     """High-level CDP page controller over a single target WebSocket."""
 
-    def __init__(self, ws_url: str, timeout: float = 15.0) -> None:
+    def __init__(self, ws_url: str, timeout: float = 45.0) -> None:
         self.ws = WebSocketClient(ws_url, timeout=timeout)
         self._msg_id = 0
         self.console_errors: list[str] = []
@@ -185,7 +186,7 @@ class CDPPage:
                     f"[{entry.get('source', 'log')}] {entry.get('text', '')}"
                 )
 
-    def call(self, method: str, params: dict[str, Any] | None = None, timeout: float = 15.0) -> dict[str, Any]:
+    def call(self, method: str, params: dict[str, Any] | None = None, timeout: float = 45.0) -> dict[str, Any]:
         self._msg_id += 1
         cid = self._msg_id
         payload = {"id": cid, "method": method, "params": params or {}}
@@ -223,8 +224,8 @@ class CDPPage:
             raise CDPError(f"JS exception: {res['exceptionDetails']}")
         return res.get("result", {}).get("value")
 
-    def goto(self, url: str, wait_s: float = 10.0) -> None:
-        self.call("Page.navigate", {"url": url})
+    def goto(self, url: str, wait_s: float = 45.0) -> None:
+        self.call("Page.navigate", {"url": url}, timeout=wait_s)
         deadline = time.monotonic() + wait_s
         while time.monotonic() < deadline:
             ready = self.evaluate("document.readyState")
@@ -233,7 +234,7 @@ class CDPPage:
             time.sleep(0.05)
         raise TimeoutError(f"Page did not finish loading: {url}")
 
-    def wait_for(self, js_predicate: str, timeout: float = 10.0, desc: str = "") -> Any:
+    def wait_for(self, js_predicate: str, timeout: float = 45.0, desc: str = "") -> Any:
         deadline = time.monotonic() + timeout
         last_err = None
         while time.monotonic() < deadline:
@@ -275,6 +276,8 @@ class HeadlessChromium:
             self.chromium_bin,
             "--headless",
             "--disable-gpu",
+            "--no-proxy-server",
+            "--disable-dev-shm-usage",
             "--remote-debugging-port=0",
             f"--user-data-dir={self.user_data_dir}",
             "--no-first-run",

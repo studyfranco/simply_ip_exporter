@@ -80,7 +80,7 @@ async fn create_api_keys_table_and_indexes<C: ConnectionTrait>(
                 .table(ApiKeys::Table)
                 .if_not_exists()
                 .col(ColumnDef::new(ApiKeys::Id).uuid().not_null().primary_key())
-                .col(ColumnDef::new(ApiKeys::Name).string().not_null())
+                .col(ColumnDef::new(ApiKeys::Name).text().not_null())
                 .col(ColumnDef::new(ApiKeys::Prefix).string().not_null())
                 .col(
                     ColumnDef::new(ApiKeys::KeyHash)
@@ -170,7 +170,7 @@ async fn create_endpoints_table_and_indexes<C: ConnectionTrait>(
                         .primary_key(),
                 )
                 .col(ColumnDef::new(Endpoints::OwnerKeyId).uuid().null())
-                .col(ColumnDef::new(Endpoints::Name).string().not_null())
+                .col(ColumnDef::new(Endpoints::Name).text().not_null())
                 .col(ColumnDef::new(Endpoints::Description).text().null())
                 .col(
                     ColumnDef::new(Endpoints::TokenSecret)

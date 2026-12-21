@@ -93,18 +93,6 @@ impl IpCache {
         entry.last_full_sync_at = Some(tokio::time::Instant::now());
     }
 
-    /// As [`apply_full`](Self::apply_full), for a sync that covered only a *subset* of the
-    /// endpoint's configured groups (some grants were revoked). The full-sync marker is cleared so
-    /// that, once the missing groups become authorized again, the very next cycle performs a full
-    /// resync instead of a differential one that would never fetch the restored groups' older
-    /// records.
-    pub async fn apply_full_partial(&self, endpoint_id: Uuid, records: &[VaultRecord]) {
-        self.apply_full(endpoint_id, records).await;
-        if let Some(entry) = self.inner.write().await.get_mut(&endpoint_id) {
-            entry.last_full_sync_at = None;
-        }
-    }
-
     /// Merges a differential batch: upserts live records, removes soft-deleted ones.
     pub async fn apply_diff(&self, endpoint_id: Uuid, records: &[VaultRecord]) {
         let mut guard = self.inner.write().await;
@@ -262,10 +250,17 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_partial_full_sync_leaves_a_full_sync_due_for_when_grants_are_restored() {
+    async fn evict_clears_cache_and_leaves_full_sync_due_for_when_grants_are_restored() {
         let cache = IpCache::new();
         let id = Uuid::new_v4();
-        cache.apply_full_partial(id, &[]).await;
+        cache.apply_full(id, &[record("10.1.2.3/32", false)]).await;
+        assert!(
+            !cache
+                .full_sync_due(id, std::time::Duration::from_hours(24))
+                .await
+        );
+        cache.evict(id).await;
+        assert_eq!(cache.snapshot(id).await, [] as [IpNet; 0]);
         assert!(
             cache
                 .full_sync_due(id, std::time::Duration::from_hours(24))

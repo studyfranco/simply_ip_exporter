@@ -125,13 +125,12 @@ async fn sync_endpoint(
     client: &crate::vault_client::VaultClient,
     ep: endpoint::Model,
 ) {
-    let effective_groups = match crate::groups::verify_endpoint_group_permissions(state, &ep).await
-    {
-        Ok(crate::groups::EndpointGroupAuth::AllAuthorized(_)) => None,
-        Ok(crate::groups::EndpointGroupAuth::PartiallyAuthorized(allowed)) => {
-            Some(allowed.join(","))
-        }
-        Ok(crate::groups::EndpointGroupAuth::Denied) => {
+    match crate::groups::verify_endpoint_group_permissions(state, &ep).await {
+        Ok(crate::groups::EndpointGroupAuth::AllAuthorized(_)) => {}
+        Ok(
+            crate::groups::EndpointGroupAuth::PartiallyAuthorized(_)
+            | crate::groups::EndpointGroupAuth::Denied,
+        ) => {
             state.ip_cache.evict(ep.id).await;
             tracing::warn!(
                 endpoint = %ep.id,
@@ -146,30 +145,6 @@ async fn sync_endpoint(
             );
             return;
         }
-    };
-
-    if let Some(allowed_groups) = effective_groups {
-        match client.fetch_ips(&allowed_groups, None).await {
-            Ok(records) => {
-                let id = ep.id;
-                state
-                    .ip_cache
-                    .apply_full_partial(id, &map_records(records))
-                    .await;
-                mark_synced(state, ep).await;
-                tracing::info!(
-                    endpoint = %id,
-                    "Full sync completed for permitted subset of Vault groups"
-                );
-            }
-            Err(e) => {
-                tracing::warn!(
-                    endpoint = %ep.id,
-                    "Subset full sync against simply_ip_vault failed: {e}. Preserving cache."
-                );
-            }
-        }
-        return;
     }
 
     let full_due = state
@@ -180,9 +155,12 @@ async fn sync_endpoint(
     if full_due {
         match client.fetch_ips(&ep.vault_groups, None).await {
             Ok(records) => {
-                let id = ep.id;
+                let Some(latest_ep) = confirm_sync_still_valid(state, &ep).await else {
+                    return;
+                };
+                let id = latest_ep.id;
                 state.ip_cache.apply_full(id, &map_records(records)).await;
-                mark_synced(state, ep).await;
+                mark_synced(state, latest_ep).await;
                 tracing::info!(endpoint = %id, "Full sync completed");
             }
             Err(e) => {
@@ -209,11 +187,14 @@ async fn sync_endpoint(
 
     match client.fetch_ips(&ep.vault_groups, ep.last_synced_at).await {
         Ok(records) => {
+            let Some(latest_ep) = confirm_sync_still_valid(state, &ep).await else {
+                return;
+            };
             state
                 .ip_cache
-                .apply_diff(ep.id, &map_records(records))
+                .apply_diff(latest_ep.id, &map_records(records))
                 .await;
-            mark_synced(state, ep).await;
+            mark_synced(state, latest_ep).await;
         }
         Err(e) => {
             tracing::warn!(
@@ -221,6 +202,63 @@ async fn sync_endpoint(
                 "Differential sync against simply_ip_vault failed: {e}. Continuing to serve the \
                  existing in-memory cache."
             );
+        }
+    }
+}
+
+/// Re-checks DB existence, `vault_groups` equality, and owner permissions after a potentially long
+/// Vault HTTP fetch so concurrent deletion, group edits, or grant revocations cannot be
+/// overwritten with stale data.
+async fn confirm_sync_still_valid(
+    state: &AppState,
+    pre_fetch: &endpoint::Model,
+) -> Option<endpoint::Model> {
+    let latest = match Endpoint::find_by_id(pre_fetch.id).one(&state.db).await {
+        Ok(Some(row)) => row,
+        Ok(None) => {
+            state.ip_cache.evict(pre_fetch.id).await;
+            tracing::info!(
+                endpoint = %pre_fetch.id,
+                "Skipping sync apply: endpoint was deleted during Vault fetch"
+            );
+            return None;
+        }
+        Err(e) => {
+            tracing::warn!(
+                endpoint = %pre_fetch.id,
+                "Skipping sync apply: could not re-verify endpoint state ({e})"
+            );
+            return None;
+        }
+    };
+
+    if latest.vault_groups != pre_fetch.vault_groups {
+        tracing::info!(
+            endpoint = %latest.id,
+            "Skipping stale sync apply: vault_groups changed during Vault fetch"
+        );
+        return None;
+    }
+
+    match crate::groups::verify_endpoint_group_permissions(state, &latest).await {
+        Ok(crate::groups::EndpointGroupAuth::AllAuthorized(_)) => Some(latest),
+        Ok(
+            crate::groups::EndpointGroupAuth::PartiallyAuthorized(_)
+            | crate::groups::EndpointGroupAuth::Denied,
+        ) => {
+            state.ip_cache.evict(latest.id).await;
+            tracing::warn!(
+                endpoint = %latest.id,
+                "Skipping sync apply and evicting cache: owner lost Vault group permissions during fetch"
+            );
+            None
+        }
+        Err(e) => {
+            tracing::warn!(
+                endpoint = %latest.id,
+                "Skipping sync apply: failed re-checking owner permissions ({e})"
+            );
+            None
         }
     }
 }
@@ -771,21 +809,13 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn sync_skips_and_evicts_cache_when_daughter_permissions_are_revoked() {
-        let (url, _server) = spawn_mock_vault(
-            axum::http::StatusCode::OK,
-            serde_json::json!([{"target_address": "1.2.3.4/32", "last_seen_at": "2026-08-11T10:00:00", "is_deleted": false}]),
-        )
-        .await;
-        let db = test_db().await;
-        let _master_id = ensure_test_master_id(&db).await;
+    async fn insert_test_daughter(db: &DatabaseConnection, name: &str, prefix: &str) -> Uuid {
         let daughter_id = Uuid::new_v4();
         let now = crate::timestamps::now_utc();
         crate::entities::api_key::ActiveModel {
             id: Set(daughter_id),
-            name: Set("Scoped Daughter".to_owned()),
-            prefix: Set("sdaught1".to_owned()),
+            name: Set(name.to_owned()),
+            prefix: Set(prefix.to_owned()),
             key_hash: Set(Uuid::new_v4().simple().to_string()),
             signing_secret: Set(None),
             bound_ips: Set(None),
@@ -796,17 +826,39 @@ mod tests {
             created_at: Set(now),
             updated_at: Set(now),
         }
-        .insert(&db)
+        .insert(db)
         .await
         .expect("insert daughter succeeds");
+        daughter_id
+    }
 
-        let ep = endpoint::ActiveModel {
+    async fn grant_test_group(db: &DatabaseConnection, api_key_id: Uuid, group_name: &str) {
+        crate::entities::vault_group_permission::ActiveModel {
             id: Set(Uuid::new_v4()),
-            owner_key_id: Set(Some(daughter_id)),
-            name: Set("Revoked Endpoint".to_owned()),
+            api_key_id: Set(api_key_id),
+            vault_group_id: Set(Uuid::new_v4()),
+            vault_group_name: Set(group_name.to_owned()),
+            created_at: Set(crate::timestamps::now_utc()),
+        }
+        .insert(db)
+        .await
+        .expect("insert group grant succeeds");
+    }
+
+    async fn insert_test_daughter_endpoint(
+        db: &DatabaseConnection,
+        owner_id: Uuid,
+        name: &str,
+        vault_groups: &str,
+    ) -> endpoint::Model {
+        let now = crate::timestamps::now_utc();
+        endpoint::ActiveModel {
+            id: Set(Uuid::new_v4()),
+            owner_key_id: Set(Some(owner_id)),
+            name: Set(name.to_owned()),
             description: Set(None),
             token_secret: Set(Uuid::new_v4().simple().to_string()),
-            vault_groups: Set("g1".to_owned()),
+            vault_groups: Set(vault_groups.to_owned()),
             max_age_seconds: Set(0),
             ttl_seconds: Set(1),
             bound_ips: Set(None),
@@ -817,9 +869,57 @@ mod tests {
             created_at: Set(now),
             updated_at: Set(now),
         }
-        .insert(&db)
+        .insert(db)
         .await
-        .expect("insert endpoint succeeds");
+        .expect("insert endpoint succeeds")
+    }
+
+    async fn spawn_counting_mock_vault(
+        records: serde_json::Value,
+    ) -> (
+        String,
+        std::sync::Arc<std::sync::atomic::AtomicUsize>,
+        tokio::task::JoinHandle<()>,
+    ) {
+        use axum::{Router, routing::get};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let hits = std::sync::Arc::new(AtomicUsize::new(0));
+        let hits_for_handler = std::sync::Arc::clone(&hits);
+        let app = Router::new().route(
+            "/api/ips",
+            get(move || {
+                let hits = std::sync::Arc::clone(&hits_for_handler);
+                let records = records.clone();
+                async move {
+                    hits.fetch_add(1, Ordering::SeqCst);
+                    axum::Json(records)
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("loopback bind always succeeds");
+        let addr = listener
+            .local_addr()
+            .expect("a bound listener has a local address");
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        (format!("http://{addr}"), hits, server)
+    }
+
+    #[tokio::test]
+    async fn sync_skips_and_evicts_cache_when_daughter_permissions_are_revoked() {
+        let (url, _server) = spawn_mock_vault(
+            axum::http::StatusCode::OK,
+            serde_json::json!([{"target_address": "1.2.3.4/32", "last_seen_at": "2026-08-11T10:00:00", "is_deleted": false}]),
+        )
+        .await;
+        let db = test_db().await;
+        let _master_id = ensure_test_master_id(&db).await;
+        let daughter_id = insert_test_daughter(&db, "Scoped Daughter", "sdaught1").await;
+        let ep = insert_test_daughter_endpoint(&db, daughter_id, "Revoked Endpoint", "g1").await;
 
         let state = test_state(&db, url);
         let client = state.vault_client.clone().expect("configured");
@@ -833,6 +933,130 @@ mod tests {
         assert_eq!(
             state.ip_cache.snapshot(ep.id).await,
             [] as [ipnet::IpNet; 0]
+        );
+    }
+
+    #[tokio::test]
+    async fn sync_evicts_cache_and_suppresses_vault_calls_when_partially_authorized() {
+        use std::sync::atomic::Ordering;
+
+        let (url, hits, _server) = spawn_counting_mock_vault(serde_json::json!([
+            {"target_address": "203.0.113.42/32", "last_seen_at": "2026-08-11T10:00:00", "is_deleted": false}
+        ]))
+        .await;
+        let db = test_db().await;
+        let _master_id = ensure_test_master_id(&db).await;
+        let daughter_id = insert_test_daughter(&db, "Partial Daughter", "pdaught1").await;
+        grant_test_group(&db, daughter_id, "g1").await;
+        let ep = insert_test_daughter_endpoint(&db, daughter_id, "Partial Endpoint", "g1,g2").await;
+
+        let state = test_state(&db, url);
+        let client = state.vault_client.clone().expect("configured");
+        state
+            .ip_cache
+            .apply_full(ep.id, &[seed_record("203.0.113.10/32")])
+            .await;
+
+        // Across consecutive ticks while partially authorized, cache is evicted and Vault is never hit.
+        sync_endpoint(&state, &client, ep.clone()).await;
+        sync_endpoint(&state, &client, ep.clone()).await;
+        assert_eq!(
+            state.ip_cache.snapshot(ep.id).await,
+            [] as [ipnet::IpNet; 0]
+        );
+        assert_eq!(
+            hits.load(Ordering::SeqCst),
+            0,
+            "PartiallyAuthorized endpoint must not pull Vault repeatedly"
+        );
+        assert!(
+            state
+                .ip_cache
+                .full_sync_due(ep.id, FULL_SYNC_INTERVAL)
+                .await,
+            "eviction must leave full_sync_due true for when grants are restored"
+        );
+
+        // Restoring the missing g2 grant triggers a clean full resync (one request per group).
+        grant_test_group(&db, daughter_id, "g2").await;
+        sync_endpoint(&state, &client, ep.clone()).await;
+        assert_eq!(hits.load(Ordering::SeqCst), 2);
+        assert_eq!(state.ip_cache.snapshot(ep.id).await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn sync_discards_result_if_endpoint_deleted_or_groups_changed_during_fetch() {
+        use axum::{Router, routing::get};
+        use sea_orm::IntoActiveModel;
+        use std::sync::Arc;
+        use tokio::sync::Notify;
+
+        let fetch_started = Arc::new(Notify::new());
+        let allow_response = Arc::new(Notify::new());
+        let started_tx = Arc::clone(&fetch_started);
+        let allow_rx = Arc::clone(&allow_response);
+
+        let app = Router::new().route(
+            "/api/ips",
+            get(move || {
+                let started_tx = Arc::clone(&started_tx);
+                let allow_rx = Arc::clone(&allow_rx);
+                async move {
+                    started_tx.notify_one();
+                    allow_rx.notified().await;
+                    (
+                        axum::http::StatusCode::OK,
+                        axum::Json(serde_json::json!([
+                            {"target_address": "203.0.113.55/32", "last_seen_at": "2026-08-11T10:00:00", "is_deleted": false}
+                        ])),
+                    )
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("loopback bind succeeds");
+        let addr = listener.local_addr().expect("local addr");
+        let _server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let db = test_db().await;
+        let state = test_state(&db, format!("http://{addr}"));
+        let client = state.vault_client.clone().expect("configured");
+
+        // Case 1: Endpoint deleted while fetch_ips is in flight.
+        let ep_deleted = insert_test_endpoint(&db, None).await;
+        let sync_fut = sync_endpoint(&state, &client, ep_deleted.clone());
+        let db_clone = db.clone();
+        let ep_id = ep_deleted.id;
+        let mutator = tokio::spawn(async move {
+            fetch_started.notified().await;
+            Endpoint::delete_by_id(ep_id)
+                .exec(&db_clone)
+                .await
+                .expect("delete succeeds");
+            allow_response.notify_one();
+        });
+        sync_fut.await;
+        mutator.await.expect("mutator finishes");
+        assert!(
+            state.ip_cache.snapshot(ep_deleted.id).await.is_empty(),
+            "deleted endpoint must not leak entries into ip_cache"
+        );
+
+        // Case 2: vault_groups mutated while fetch_ips is in flight.
+        let ep_changed = insert_test_endpoint(&db, None).await;
+        let mut active = ep_changed.clone().into_active_model();
+        active.vault_groups = Set("g2".to_owned());
+        active.last_synced_at = Set(None);
+        active.update(&db).await.expect("update succeeds");
+        // Confirm with pre-mutation model: confirm_sync_still_valid must reject stale vault_groups.
+        assert!(
+            confirm_sync_still_valid(&state, &ep_changed)
+                .await
+                .is_none(),
+            "stale vault_groups must be rejected before applying cache or marking synced"
         );
     }
 }

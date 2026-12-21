@@ -12,6 +12,7 @@ pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
     pub id: Uuid,
     /// Human-readable label (e.g. `"pfSense DMZ Exporter Admin"`).
+    #[sea_orm(column_type = "Text")]
     pub name: String,
     /// Public identifier prefix (e.g. `sie_exp1`) for display/logs.
     pub prefix: String,

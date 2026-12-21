@@ -75,8 +75,9 @@ jobs:
       - name: Build binary
         run: cargo build
 
-      - name: Run STDD black-box API and UI suite
+      - name: Run STDD black-box API and headless UI suite (test_ui_blackbox.py)
         run: |
+          test -f tests_blackbox/test_ui_blackbox.py
           PYTHONDONTWRITEBYTECODE=1 CHROMIUM_NO_SANDBOX=1 python3 -B tests_blackbox/run_blackbox.py
 
       - name: Verify cross-repo E2E harness syntax (requires external simply_ip_vault)

@@ -32,8 +32,11 @@ fn validate_timestamp(raw: &str, max_age_seconds: i64) -> Result<(), AppError> {
         AppError::Unauthorized(format!("{TIMESTAMP_HEADER} must be a Unix timestamp"))
     })?;
 
-    let skew = (time::OffsetDateTime::now_utc().unix_timestamp() - presented).abs();
-    if skew > max_age_seconds {
+    let skew = time::OffsetDateTime::now_utc()
+        .unix_timestamp()
+        .abs_diff(presented);
+    let max_age = u64::try_from(max_age_seconds).unwrap_or(0);
+    if skew > max_age {
         return Err(AppError::Unauthorized(format!(
             "Request timestamp is outside the permitted {max_age_seconds}s window (off by {skew}s)"
         )));
@@ -245,5 +248,8 @@ mod tests {
         assert!(validate_timestamp(&(now - 301).to_string(), 300).is_err());
         assert!(validate_timestamp(&(now + 301).to_string(), 300).is_err());
         assert!(validate_timestamp("not-a-number", 300).is_err());
+        assert!(validate_timestamp(&i64::MIN.to_string(), 300).is_err());
+        assert!(validate_timestamp(&i64::MAX.to_string(), 300).is_err());
+        assert!(validate_timestamp(&(now + 1).to_string(), -1).is_err());
     }
 }

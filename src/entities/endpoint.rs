@@ -14,6 +14,7 @@ pub struct Model {
     /// The key holding lifecycle authority over this endpoint route.
     pub owner_key_id: Option<Uuid>,
     /// Human-readable name (e.g. `pfBlockerNG_Blacklist_DMZ`).
+    #[sea_orm(column_type = "Text")]
     pub name: String,
     /// Detailed summary of the endpoint purpose.
     #[sea_orm(column_type = "Text", nullable)]

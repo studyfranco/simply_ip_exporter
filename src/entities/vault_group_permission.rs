@@ -29,6 +29,7 @@ pub struct Model {
     /// The group's name as observed at grant time (or the cleanup worker's last successful
     /// refresh), used for both display and endpoint `vault_groups` enforcement without a live
     /// Vault call on every use.
+    #[sea_orm(column_type = "Text")]
     pub vault_group_name: String,
     /// Grant timestamp.
     #[serde(with = "crate::timestamps")]

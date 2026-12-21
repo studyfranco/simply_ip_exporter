@@ -207,10 +207,10 @@ Master identity is pinned (`MasterPin`). Otherwise `503`.
 { "status": "ready" }
 ```
 
-**Response `503`** — names which half failed, so an operator does not have to guess:
+**Response `503`** — intentionally opaque (`db_ok` and `master_pinned` are logged server-side, never leaked to unauthenticated callers):
 
 ```json
-{ "status": "not_ready", "database": true, "master_pinned": false }
+{ "status": "not_ready" }
 ```
 
 > The Dockerfile's `HEALTHCHECK` polls `/ready`, not `/health`: a container whose database is
@@ -269,21 +269,22 @@ An endpoint with no cached records returns `200` with an **empty body** — whic
 answer only when the endpoint genuinely has nothing. To keep that from also being the answer during
 startup, `sync::run_boot_sync` completes one full pass *before* the listener binds.
 
-**Response `304`** — empty body, `ETag` echoed. **Consumes no rate-limit budget:** the caller has
-already proven it holds a current copy, and throttling a well-behaved revalidating poller would
-defeat the mechanism's purpose. Guessing an ETag is not a workable bypass — an attacker without the
-current body cannot produce a matching digest.
+**Response `304`** — empty body, `ETag` echoed. Note that rate limiting is evaluated **first** (before token lookup, `bound_ips`, and `If-None-Match` ETag comparison), so both `200` and `304` responses count against the source IP's rate-limit window.
 
-**Response `403`** — `Client IP not allowed for this endpoint`. The endpoint's own `bound_ips`
-(CIDR / IP / hostname, resolved through the same cached DNS pipeline as §2) evaluated against the
-resolved client IP. Separate from, and additional to, any admin key's `bound_ips`.
+**Response `403`** — either `Client IP not allowed for this endpoint` (the endpoint's own
+`bound_ips` — CIDR / IP / hostname, resolved through the same cached DNS pipeline as §2 —
+evaluated against the resolved client IP, separate from and additional to any admin key's
+`bound_ips`), or `Endpoint owner lacks permission for configured Vault groups` when the owner has
+lost grants (`Denied` or `PartiallyAuthorized`) for any configured group. Background sync mirrors
+this fail-closed rule by evicting the endpoint's cache and skipping Vault pulls until all
+configured groups are authorized again.
 
 **Response `404`** — unknown `token_secret`. Deliberately indistinguishable from a token that never
 existed.
 
 **Response `429`** — `Rate limit exceeded: at most one request per source IP every 2 minutes`, with
-`Retry-After`. Throttles the **expensive path only** (a full `200` body), keyed on the resolved
-client IP, with at most `MAX_TRACKED_IPS` (10 000) addresses tracked and FIFO eviction beyond that.
+`Retry-After`. Applied upfront per resolved client IP (before DB lookup and `If-None-Match`), with
+at most `MAX_TRACKED_IPS` (10 000) addresses tracked and FIFO eviction beyond that.
 
 ---
 
@@ -481,21 +482,31 @@ invalid `bound_ips` / unknown field · `403` ungranted Vault group.
 unchanged. Same fields and validation as creation, with:
 
 - `description` / `bound_ips`: **`""` clears**, absent leaves unchanged.
-- `vault_groups`: re-runs the same Daughter grant check as creation.
+- `vault_groups`: re-runs the same Daughter grant check as creation (`403` if ungranted). When
+  `vault_groups` changes from its prior value, `last_synced_at` is reset to `null` and the
+  endpoint's in-memory IP cache is immediately evicted so stale records from removed groups are
+  purged and the next sync performs a clean full refresh.
 - `owner_key_id` is **absent from this type by construction** — ownership moves only through the
   dedicated Master-only route below, so a delegable update can never smuggle a reassignment.
 
-**Auth:** owner or Master, else `403` `You do not have management rights over this endpoint`.
+**Auth:** Master may update any existing endpoint (`404` if nonexistent); a Daughter caller is
+scoped to `owner_key_id == caller.id`, so probing an unowned `{id}` returns the exact same
+`404 Not Found` (`{"error": "Resource not found"}`) as a nonexistent UUID (preventing existence
+oracles).
 
-**Response `200`** — the updated `EndpointResponse`.
+**Response `200`** — the updated `EndpointResponse`. **Errors:** `400` · `403` (ungranted
+`vault_groups`) · `404`.
 
 ### `DELETE /api/endpoints/{id}`
 
-**Auth:** owner or Master. Evicts the endpoint's in-memory cache entry as well as its row. Same
-`rows_affected` concurrent-delete handling as `DELETE /api/keys/{id}`: the second of two racing
-deletes is `404` and writes no second audit entry.
+**Auth:** Master may delete any existing endpoint (`404` if nonexistent); a Daughter caller is
+scoped to `owner_key_id == caller.id`, returning the exact same `404 Not Found`
+(`{"error": "Resource not found"}`) for unowned or nonexistent UUIDs (no existence oracle). Evicts
+the endpoint's in-memory cache entry as well as its row. Same `rows_affected` concurrent-delete
+handling as `DELETE /api/keys/{id}`: the second of two racing deletes is `404` and writes no second
+audit entry.
 
-**Response `204`.** **Errors:** `403` · `404`.
+**Response `204`.** **Errors:** `400` · `404`.
 
 ### `PUT /api/endpoints/{id}/owner`
 
@@ -505,7 +516,7 @@ deletes is `404` and writes no second audit entry.
 
 | Field | Type | Req. | Description |
 | :--- | :--- | :--- | :--- |
-| `owner_key_id` | UUID \| null | **yes** | The new owner. `null` orphans the endpoint (Master-managed only). A non-null id that names no existing key is `400`. |
+| `owner_key_id` | UUID | **yes** | The new owner. `null` is rejected with `400` (an ownerless endpoint is never served). An id that names no existing key is also `400`. |
 
 **Response `200`** — the updated `EndpointResponse`.
 
@@ -609,6 +620,10 @@ what it owns.
 | Name | Type | Req. | Default | Description |
 | :--- | :--- | :--- | :--- | :--- |
 | `action` | string | no | — | Exact match on the action name (not a substring). Empty is ignored. |
+| `client_ip` | string | no | — | Substring match on `client_ip`. Empty is ignored. |
+| `api_key` | string | no | — | Match against acting key name, prefix, or UUID. Empty is ignored. |
+| `since` | string (RFC 3339) | no | — | Inclusive start timestamp filter (`timestamp >= since`). Empty is ignored; invalid RFC 3339 returns `400`. |
+| `until` | string (RFC 3339) | no | — | Inclusive end timestamp filter (`timestamp <= until`). Empty is ignored; invalid RFC 3339 returns `400`. |
 | `limit` | u64 | no | `50` | Page size, **capped at 500** — a larger value is silently clamped, not refused. |
 | `offset` | u64 | no | `0` | Page offset. |
 

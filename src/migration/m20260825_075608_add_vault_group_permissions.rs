@@ -58,7 +58,7 @@ impl<C: ConnectionTrait> MigrationStep<C> for Migration {
                     )
                     .col(
                         ColumnDef::new(VaultGroupPermissions::VaultGroupName)
-                            .string()
+                            .text()
                             .not_null(),
                     )
                     .col(

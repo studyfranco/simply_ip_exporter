@@ -293,8 +293,48 @@ async fn a_daughter_key_can_manage_only_its_own_endpoints() {
         .unwrap();
     assert_eq!(update.status(), StatusCode::OK);
 
-    // A different Daughter key may not.
-    let forbidden = app
+    // A different Daughter key receives an identical 404 Not Found on PUT/DELETE (no existence oracle).
+    let random_id = uuid::Uuid::new_v4();
+    let probe_put_missing = app
+        .clone()
+        .oneshot(signed_request(
+            "PUT",
+            &format!("/api/endpoints/{random_id}"),
+            &other,
+            r#"{"ttl_seconds":120}"#,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(probe_put_missing.status(), StatusCode::NOT_FOUND);
+    let missing_put_body = body_json(probe_put_missing).await;
+
+    let probe_put_owned = app
+        .clone()
+        .oneshot(signed_request(
+            "PUT",
+            &format!("/api/endpoints/{id}"),
+            &other,
+            r#"{"ttl_seconds":120}"#,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(probe_put_owned.status(), StatusCode::NOT_FOUND);
+    assert_eq!(body_json(probe_put_owned).await, missing_put_body);
+
+    let probe_del_missing = app
+        .clone()
+        .oneshot(signed_request(
+            "DELETE",
+            &format!("/api/endpoints/{random_id}"),
+            &other,
+            "",
+        ))
+        .await
+        .unwrap();
+    assert_eq!(probe_del_missing.status(), StatusCode::NOT_FOUND);
+    let missing_del_body = body_json(probe_del_missing).await;
+
+    let probe_del_owned = app
         .oneshot(signed_request(
             "DELETE",
             &format!("/api/endpoints/{id}"),
@@ -303,7 +343,8 @@ async fn a_daughter_key_can_manage_only_its_own_endpoints() {
         ))
         .await
         .unwrap();
-    assert_eq!(forbidden.status(), StatusCode::FORBIDDEN);
+    assert_eq!(probe_del_owned.status(), StatusCode::NOT_FOUND);
+    assert_eq!(body_json(probe_del_owned).await, missing_del_body);
 }
 
 #[tokio::test]
@@ -2669,4 +2710,94 @@ async fn revoking_daughter_vault_group_permission_immediately_blocks_feed_servin
         .await
         .unwrap();
     assert_eq!(revoked_resp.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn updating_vault_groups_clears_last_synced_at_and_evicts_cached_ips() {
+    use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait};
+
+    let db = setup_test_db().await;
+    let master = insert_key(&db, true, true).await;
+    let state = test_state(&db).with_pinned_master(master.model.id);
+    let app = create_app(state.clone());
+
+    let create = app
+        .clone()
+        .oneshot(signed_request(
+            "POST",
+            "/api/endpoints",
+            &master,
+            r#"{"name":"Group Switch Feed","vault_groups":"group_a"}"#,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(create.status(), StatusCode::OK);
+    let created = body_json(create).await;
+    let ep_id: uuid::Uuid = created["id"].as_str().unwrap().parse().unwrap();
+
+    // Seed cached IP and persisted last_synced_at as if a prior sync succeeded.
+    state
+        .ip_cache
+        .apply_full(
+            ep_id,
+            &[simply_ip_exporter::cache::VaultRecord {
+                target_address: "203.0.113.55/32".to_owned(),
+                last_seen_at: simply_ip_exporter::timestamps::now_utc(),
+                is_deleted: false,
+            }],
+        )
+        .await;
+    let model = simply_ip_exporter::entities::prelude::Endpoint::find_by_id(ep_id)
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut active: simply_ip_exporter::entities::endpoint::ActiveModel = model.into();
+    active.last_synced_at = Set(Some(simply_ip_exporter::timestamps::now_utc()));
+    active.update(&db).await.unwrap();
+
+    // Non-vault_groups update keeps cache and last_synced_at intact.
+    let noop_group_update = app
+        .clone()
+        .oneshot(signed_request(
+            "PUT",
+            &format!("/api/endpoints/{ep_id}"),
+            &master,
+            r#"{"filter_rfc1918":true,"vault_groups":"group_a"}"#,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(noop_group_update.status(), StatusCode::OK);
+    let noop_body = body_json(noop_group_update).await;
+    assert!(!noop_body["last_synced_at"].is_null());
+    assert_eq!(state.ip_cache.snapshot(ep_id).await.len(), 1);
+
+    // Mutating vault_groups clears last_synced_at, evicts cache, and marks full_sync_due.
+    let changed_update = app
+        .oneshot(signed_request(
+            "PUT",
+            &format!("/api/endpoints/{ep_id}"),
+            &master,
+            r#"{"vault_groups":"group_b"}"#,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(changed_update.status(), StatusCode::OK);
+    let changed_body = body_json(changed_update).await;
+    assert!(
+        changed_body["last_synced_at"].is_null(),
+        "last_synced_at must be reset to null when vault_groups changes"
+    );
+    assert_eq!(
+        state.ip_cache.snapshot(ep_id).await,
+        [] as [ipnet::IpNet; 0],
+        "stale cached IPs must be evicted immediately when vault_groups changes"
+    );
+    assert!(
+        state
+            .ip_cache
+            .full_sync_due(ep_id, simply_ip_exporter::sync::FULL_SYNC_INTERVAL)
+            .await,
+        "full_sync_due must reset to true when vault_groups changes"
+    );
 }

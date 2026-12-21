@@ -23,8 +23,21 @@ fn generate_token_secret() -> String {
     hex::encode(bytes)
 }
 
-fn may_manage(caller: &api_key::Model, ep: &endpoint::Model) -> bool {
-    caller.is_master || ep.owner_key_id == Some(caller.id)
+/// Loads an endpoint that `caller` is permitted to manage.
+///
+/// Master callers can manage any existing endpoint; Daughter callers are scoped to
+/// `owner_key_id == caller.id` so non-existent and unowned UUIDs produce an identical `404 Not
+/// Found` (eliminating existence oracles).
+async fn find_manageable_endpoint(
+    db: &sea_orm::DatabaseConnection,
+    caller: &api_key::Model,
+    id: Uuid,
+) -> Result<endpoint::Model, AppError> {
+    let mut query = Endpoint::find_by_id(id);
+    if !caller.is_master {
+        query = query.filter(endpoint::Column::OwnerKeyId.eq(caller.id));
+    }
+    query.one(db).await?.ok_or(AppError::NotFound)
 }
 
 /// An endpoint as returned to a caller authorized to see it in full (owner or Master).
@@ -260,18 +273,12 @@ pub async fn update_endpoint(
     StrictPath(id): StrictPath,
     StrictJson(payload): StrictJson<UpdateEndpointPayload>,
 ) -> Result<impl IntoResponse, AppError> {
-    let existing = Endpoint::find_by_id(id)
-        .one(&state.db)
-        .await?
-        .ok_or(AppError::NotFound)?;
-    if !may_manage(&caller, &existing) {
-        return Err(AppError::Forbidden(
-            "You do not have management rights over this endpoint".to_owned(),
-        ));
-    }
+    let existing = find_manageable_endpoint(&state.db, &caller, id).await?;
+    let previous_vault_groups = existing.vault_groups.clone();
 
     let mut active: endpoint::ActiveModel = existing.into();
     let mut changed: Vec<&str> = Vec::new();
+    let mut vault_groups_changed = false;
 
     if let Some(name) = payload.name {
         if name.trim().is_empty() {
@@ -291,6 +298,10 @@ pub async fn update_endpoint(
     if let Some(vault_groups) = payload.vault_groups {
         validate_groups(&vault_groups)?;
         validate_group_access(&state.db, &caller, &vault_groups).await?;
+        if vault_groups != previous_vault_groups {
+            vault_groups_changed = true;
+            active.last_synced_at = Set(None);
+        }
         active.vault_groups = Set(vault_groups);
         changed.push("vault_groups");
     }
@@ -335,6 +346,9 @@ pub async fn update_endpoint(
     active.updated_at = Set(crate::timestamps::now_utc());
 
     let updated = active.update(&state.db).await?;
+    if vault_groups_changed {
+        state.ip_cache.evict(updated.id).await;
+    }
 
     create_audit_log(
         &state.db,
@@ -366,27 +380,23 @@ pub async fn delete_endpoint(
     Extension(client_ip): Extension<ClientIp>,
     StrictPath(id): StrictPath,
 ) -> Result<impl IntoResponse, AppError> {
-    let existing = Endpoint::find_by_id(id)
-        .one(&state.db)
-        .await?
-        .ok_or(AppError::NotFound)?;
-    if !may_manage(&caller, &existing) {
-        return Err(AppError::Forbidden(
-            "You do not have management rights over this endpoint".to_owned(),
-        ));
-    }
+    let existing = find_manageable_endpoint(&state.db, &caller, id).await?;
 
     // Captured before the row is gone, since the audit entry must describe what was deleted.
     let target_resource = describe_resource("endpoint", existing.id, &existing.name);
 
     // `rows_affected` — not just "did the query error?" — is what closes the race between two
-    // concurrent deletes of the same endpoint: both requests can pass the `find_by_id` check above
-    // before either's `DELETE` runs (the check and the delete are two separate round-trips, not one
-    // atomic statement), so without this only the *first* to reach here should report success. A
-    // second `DELETE` for a row already gone is a `404`, not a second `204` — and, just as
-    // importantly, must not write a second `ENDPOINT_DELETE` audit entry claiming a deletion that
-    // this request did not actually perform.
-    let result = Endpoint::delete_by_id(id).exec(&state.db).await?;
+    // concurrent deletes of the same endpoint (or a concurrent ownership reassignment): both
+    // requests can pass the existence check above before either's `DELETE` runs, so without this
+    // only the *first* to reach here should report success. A second `DELETE` for a row already
+    // gone (or no longer owned by the Daughter caller) is a `404`, not a second `204` — and must
+    // not write a second `ENDPOINT_DELETE` audit entry claiming a deletion this request did not
+    // perform.
+    let mut delete_query = Endpoint::delete_many().filter(endpoint::Column::Id.eq(id));
+    if !caller.is_master {
+        delete_query = delete_query.filter(endpoint::Column::OwnerKeyId.eq(caller.id));
+    }
+    let result = delete_query.exec(&state.db).await?;
     if result.rows_affected == 0 {
         return Err(AppError::NotFound);
     }

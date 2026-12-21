@@ -8,12 +8,12 @@
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-  <div id="toast-container" class="toast-container"></div>
+  <div id="toast-container" class="toast-container" aria-live="polite" aria-atomic="false"></div>
 
-  <section id="login-screen" class="login-screen">
+  <section id="login-screen" class="login-screen" aria-label="Authentication" aria-hidden="false">
     <div class="login-card">
       <div class="logo">
-        <div class="logo-icon"></div>
+        <div class="logo-icon" aria-hidden="true"></div>
         <h1>Simply IP Exporter</h1>
       </div>
       <h2>Threat Feed Exporter</h2>
@@ -40,176 +40,199 @@
             <code>/ip_exporter/api</code>. Requests themselves are always sent relative to this page.
           </small>
         </div>
-        <button type="submit" class="btn btn-primary">Unlock Dashboard</button>
+        <button type="submit" id="login-submit-btn" class="btn btn-primary">Unlock Dashboard</button>
       </form>
-      <div id="login-error" class="message error hidden"></div>
+      <div id="login-error" class="message error hidden" role="alert"></div>
     </div>
   </section>
 
-  <div id="dashboard" class="container hidden">
+  <div id="dashboard" class="container hidden" aria-hidden="true">
     <div id="top-bar" class="top-bar">
       <header class="header">
         <div class="logo">
-          <div class="logo-icon"></div>
+          <div class="logo-icon" aria-hidden="true"></div>
           <h1>Simply IP Exporter</h1>
         </div>
         <div id="header-actions" class="header-actions hidden">
           <span id="current-key-tier" class="identity-pill"></span>
-          <span id="identity-badge" class="badge badge-tier hidden"></span>
+          <span id="identity-badge" class="badge badge-tier hidden" aria-hidden="true"></span>
           <button id="refresh-btn" type="button" class="btn btn-secondary btn-sm">Refresh</button>
-          <button id="btn-refresh" type="button" class="hidden"></button>
+          <button id="btn-refresh" type="button" class="hidden" aria-hidden="true" tabindex="-1"></button>
           <button id="logout-btn" type="button" class="btn btn-logout btn-sm">Logout</button>
-          <button id="btn-logout" type="button" class="hidden"></button>
+          <button id="btn-logout" type="button" class="hidden" aria-hidden="true" tabindex="-1"></button>
         </div>
       </header>
 
-      <nav class="tab-nav" role="tablist">
-        <button class="tab-btn active" data-tab="endpoints" role="tab" aria-selected="true">Endpoints</button>
-        <button class="tab-btn hidden" data-tab="keys" id="keys-tab-btn" role="tab" aria-selected="false">API Keys &amp; Permissions</button>
-        <button class="tab-btn hidden" data-tab="settings" id="settings-tab-btn" role="tab" aria-selected="false">System Settings</button>
-        <button class="tab-btn hidden" data-tab="audit" id="audit-tab-btn" role="tab" aria-selected="false">Audit Logs</button>
+      <nav class="tab-nav" role="tablist" aria-label="Dashboard sections">
+        <button type="button" class="tab-btn active" id="endpoints-tab-btn" data-tab="endpoints" role="tab" aria-selected="true" aria-controls="tab-endpoints">Endpoints</button>
+        <button type="button" class="tab-btn hidden" id="keys-tab-btn" data-tab="keys" role="tab" aria-selected="false" aria-controls="tab-keys">API Keys &amp; Permissions</button>
+        <button type="button" class="tab-btn hidden" id="settings-tab-btn" data-tab="settings" role="tab" aria-selected="false" aria-controls="tab-settings">System Settings</button>
+        <button type="button" class="tab-btn hidden" id="audit-tab-btn" data-tab="audit" role="tab" aria-selected="false" aria-controls="tab-audit">Audit Logs</button>
       </nav>
     </div>
 
-    <!-- ═══════════════════════════════════════ -->
-    <!-- TAB: Endpoints                           -->
-    <!-- ═══════════════════════════════════════ -->
-    <main id="tab-endpoints" class="tab-panel active">
-      <section class="card">
-        <div class="list-header">
-          <div>
-            <h2>Endpoints</h2>
-            <p class="subtitle">Configure and manage live IP export feeds sourced from Simply IP Vault groups.</p>
+    <main>
+      <!-- ═══════════════════════════════════════ -->
+      <!-- TAB: Endpoints                           -->
+      <!-- ═══════════════════════════════════════ -->
+      <section id="tab-endpoints" class="tab-panel active" role="tabpanel" aria-labelledby="endpoints-tab-btn">
+        <section class="card">
+          <div class="list-header">
+            <div>
+              <h2>Endpoints</h2>
+              <p class="subtitle">Configure and manage live IP export feeds sourced from Simply IP Vault groups.</p>
+            </div>
+            <button type="button" id="open-create-endpoint" class="btn btn-primary">+ New Endpoint</button>
           </div>
-          <button type="button" id="open-create-endpoint" class="btn btn-primary">+ New Endpoint</button>
-        </div>
-        <div class="table-container">
-          <table class="data-table data-table-fixed">
-            <colgroup>
-              <col style="width: 18%" />
-              <col style="width: 26%" />
-              <col style="width: 5rem" />
-              <col style="width: 8rem" />
-              <col style="width: 11%" />
-              <col style="width: 15%" />
-              <col style="width: 10rem" />
-              <col style="width: 13rem" />
-            </colgroup>
-            <thead><tr><th>Name / Groups</th><th>Feed URL</th><th>TTL</th><th>Max IP Age</th><th>Filters</th><th>Bound IPs</th><th>Last synced</th><th></th></tr></thead>
-            <tbody id="endpoints-body"></tbody>
-          </table>
-        </div>
-      </section>
-    </main>
-
-    <!-- ═══════════════════════════════════════ -->
-    <!-- TAB: API Keys                            -->
-    <!-- ═══════════════════════════════════════ -->
-    <main id="tab-keys" class="tab-panel">
-      <section class="card admin-section" id="keys-card">
-        <div class="list-header">
-          <div>
-            <h2>API Keys</h2>
-            <p class="subtitle">Create and manage Daughter keys. Master status is fixed at bootstrap and cannot be granted here.</p>
+          <div class="table-container">
+            <table class="data-table data-table-fixed">
+              <colgroup>
+                <col class="col-ep-name" />
+                <col class="col-ep-url" />
+                <col class="col-ep-ttl" />
+                <col class="col-ep-age" />
+                <col class="col-ep-filters" />
+                <col class="col-ep-bound" />
+                <col class="col-ep-synced" />
+                <col class="col-ep-actions" />
+              </colgroup>
+              <thead>
+                <tr>
+                  <th scope="col">Name / Groups</th>
+                  <th scope="col">Feed URL</th>
+                  <th scope="col">TTL</th>
+                  <th scope="col">Max IP Age</th>
+                  <th scope="col">Filters</th>
+                  <th scope="col">Bound IPs</th>
+                  <th scope="col">Last synced</th>
+                  <th scope="col"><span class="sr-only">Actions</span></th>
+                </tr>
+              </thead>
+              <tbody id="endpoints-body"></tbody>
+            </table>
           </div>
-          <button type="button" id="btn-open-create-key" class="btn btn-primary">+ Create API Key</button>
-        </div>
-
-        <div class="batch-actions batch-actions-keys hidden">
-          <button type="button" id="delete-selected-keys" class="btn-batch-delete" disabled>Delete Selected</button>
-        </div>
-
-        <div class="table-container mt-4">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th><input type="checkbox" id="select-all-keys" title="Select all" /></th>
-                <th>Name</th><th>Prefix</th><th>Tier</th><th>Global rights</th><th title="Read-only Vault group scope for /feed/v1/* endpoints (Master sees all groups)">Vault groups</th><th>Bound IPs</th><th></th>
-              </tr>
-            </thead>
-            <tbody id="keys-body"></tbody>
-          </table>
-        </div>
+        </section>
       </section>
-    </main>
 
-    <!-- ═══════════════════════════════════════ -->
-    <!-- TAB: System Settings                     -->
-    <!-- ═══════════════════════════════════════ -->
-    <main id="tab-settings" class="tab-panel">
-      <section class="card admin-section">
-        <h2>System Configuration</h2>
-        <p class="subtitle">Effective runtime settings and system-wide counters. Master keys only.</p>
-        <div class="kv-grid" id="settings-grid">
-          <div class="text-muted text-sm">Loading system configuration...</div>
-        </div>
-      </section>
-    </main>
-
-    <!-- ═══════════════════════════════════════ -->
-    <!-- TAB: Audit Logs                          -->
-    <!-- ═══════════════════════════════════════ -->
-    <main id="tab-audit" class="tab-panel">
-      <section class="card audit-section" id="audit-card">
-        <div class="list-header">
-          <div>
-            <h2>Audit Logs</h2>
-            <p class="subtitle">Recent mutating actions across the system. Visible to Master keys only.</p>
+      <!-- ═══════════════════════════════════════ -->
+      <!-- TAB: API Keys                            -->
+      <!-- ═══════════════════════════════════════ -->
+      <section id="tab-keys" class="tab-panel" role="tabpanel" aria-labelledby="keys-tab-btn">
+        <section class="card admin-section" id="keys-card">
+          <div class="list-header">
+            <div>
+              <h2>API Keys</h2>
+              <p class="subtitle">Create and manage Daughter keys. Master status is fixed at bootstrap and cannot be granted here.</p>
+            </div>
+            <button type="button" id="btn-open-create-key" class="btn btn-primary">+ Create API Key</button>
           </div>
-        </div>
-        <div class="filters mb-4">
-          <input type="text" id="audit-action-filter" class="input-field font-mono" list="audit-action-options" placeholder="Filter by action...">
-          <datalist id="audit-action-options">
-            <option value="KEY_CREATE"></option>
-            <option value="KEY_UPDATE"></option>
-            <option value="KEY_DELETE"></option>
-            <option value="KEY_ROTATE"></option>
-            <option value="KEY_SECRET_ROTATE"></option>
-            <option value="ENDPOINT_CREATE"></option>
-            <option value="ENDPOINT_UPDATE"></option>
-            <option value="ENDPOINT_DELETE"></option>
-            <option value="ENDPOINT_OWNER_REASSIGN"></option>
-            <option value="VAULT_GROUP_GRANT"></option>
-            <option value="VAULT_GROUP_REVOKE"></option>
-          </datalist>
-          <input type="text" id="audit-ip-filter" class="input-field font-mono" placeholder="Filter by client IP...">
-          <input type="text" id="audit-key-filter" class="input-field" placeholder="Filter by API key (name, prefix, or UUID)...">
-          <input type="datetime-local" id="audit-since-filter" class="input-field" title="Since (inclusive)">
-          <input type="datetime-local" id="audit-until-filter" class="input-field" title="Until (inclusive)">
-          <button type="button" id="audit-search-btn" class="btn btn-icon" title="Search">🔍</button>
-          <button type="button" id="audit-clear-btn" class="btn btn-secondary btn-sm">Clear</button>
-        </div>
-        <div class="table-container">
-          <table class="data-table data-table-fixed">
-            <colgroup>
-              <col style="width: 10.5rem" />
-              <col style="width: 12%" />
-              <col style="width: 8rem" />
-              <col style="width: 13rem" />
-              <col style="width: 22%" />
-              <col style="width: 22%" />
-            </colgroup>
-            <thead><tr><th>Timestamp</th><th>API Key</th><th>Client IP</th><th>Action</th><th>Target</th><th>Details</th></tr></thead>
-            <tbody id="audit-body"></tbody>
-          </table>
-        </div>
-        <div class="pagination">
-          <button id="audit-btn-prev" class="btn btn-icon" disabled>&laquo; Prev</button>
-          <span id="audit-page-indicator">Page 1</span>
-          <button id="audit-btn-next" class="btn btn-icon">Next &raquo;</button>
-        </div>
-        <div id="audit-error" class="message error hidden"></div>
+
+          <div class="batch-actions batch-actions-keys hidden">
+            <button type="button" id="delete-selected-keys" class="btn-batch-delete" disabled>Delete Selected</button>
+          </div>
+
+          <div class="table-container mt-4">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th scope="col"><input type="checkbox" id="select-all-keys" title="Select all" aria-label="Select all API keys" /></th>
+                  <th scope="col">Name</th>
+                  <th scope="col">Prefix</th>
+                  <th scope="col">Tier</th>
+                  <th scope="col">Global rights</th>
+                  <th scope="col" title="Read-only Vault group scope for /feed/v1/* endpoints (Master sees all groups)">Vault groups</th>
+                  <th scope="col">Bound IPs</th>
+                  <th scope="col"><span class="sr-only">Actions</span></th>
+                </tr>
+              </thead>
+              <tbody id="keys-body"></tbody>
+            </table>
+          </div>
+        </section>
+      </section>
+
+      <!-- ═══════════════════════════════════════ -->
+      <!-- TAB: System Settings                     -->
+      <!-- ═══════════════════════════════════════ -->
+      <section id="tab-settings" class="tab-panel" role="tabpanel" aria-labelledby="settings-tab-btn">
+        <section class="card admin-section">
+          <h2>System Configuration</h2>
+          <p class="subtitle">Effective runtime settings and system-wide counters. Master keys only.</p>
+          <div class="kv-grid" id="settings-grid">
+            <div class="text-muted text-sm">Loading system configuration...</div>
+          </div>
+        </section>
+      </section>
+
+      <!-- ═══════════════════════════════════════ -->
+      <!-- TAB: Audit Logs                          -->
+      <!-- ═══════════════════════════════════════ -->
+      <section id="tab-audit" class="tab-panel" role="tabpanel" aria-labelledby="audit-tab-btn">
+        <section class="card audit-section" id="audit-card">
+          <div class="list-header">
+            <div>
+              <h2>Audit Logs</h2>
+              <p class="subtitle">Recent mutating actions across the system. Visible to Master keys only.</p>
+            </div>
+          </div>
+          <div class="filters mb-4">
+            <input type="text" id="audit-action-filter" class="input-field font-mono" list="audit-action-options" aria-label="Filter by action" placeholder="Filter by action...">
+            <datalist id="audit-action-options">
+              <option value="KEY_CREATE"></option>
+              <option value="KEY_UPDATE"></option>
+              <option value="KEY_DELETE"></option>
+              <option value="KEY_ROTATE"></option>
+              <option value="KEY_SECRET_ROTATE"></option>
+              <option value="ENDPOINT_CREATE"></option>
+              <option value="ENDPOINT_UPDATE"></option>
+              <option value="ENDPOINT_DELETE"></option>
+              <option value="ENDPOINT_OWNER_REASSIGN"></option>
+              <option value="KEY_GROUP_GRANT"></option>
+              <option value="KEY_GROUP_REVOKE"></option>
+            </datalist>
+            <input type="text" id="audit-ip-filter" class="input-field font-mono" aria-label="Filter by client IP" placeholder="Filter by client IP...">
+            <input type="text" id="audit-key-filter" class="input-field" aria-label="Filter by API key" placeholder="Filter by API key (name, prefix, or UUID)...">
+            <input type="datetime-local" id="audit-since-filter" class="input-field" title="Since (inclusive)" aria-label="Filter since (inclusive)">
+            <input type="datetime-local" id="audit-until-filter" class="input-field" title="Until (inclusive)" aria-label="Filter until (inclusive)">
+            <button type="button" id="audit-search-btn" class="btn btn-icon" title="Search" aria-label="Search audit logs">🔍</button>
+            <button type="button" id="audit-clear-btn" class="btn btn-secondary btn-sm">Clear</button>
+          </div>
+          <div class="table-container">
+            <table class="data-table data-table-fixed">
+              <colgroup>
+                <col class="col-audit-ts" />
+                <col class="col-audit-key" />
+                <col class="col-audit-ip" />
+                <col class="col-audit-action" />
+                <col class="col-audit-target" />
+                <col class="col-audit-details" />
+              </colgroup>
+              <thead>
+                <tr>
+                  <th scope="col">Timestamp</th>
+                  <th scope="col">API Key</th>
+                  <th scope="col">Client IP</th>
+                  <th scope="col">Action</th>
+                  <th scope="col">Target</th>
+                  <th scope="col">Details</th>
+                </tr>
+              </thead>
+              <tbody id="audit-body"></tbody>
+            </table>
+          </div>
+          <div class="pagination">
+            <button type="button" id="audit-btn-prev" class="btn btn-icon" disabled>&laquo; Prev</button>
+            <span id="audit-page-indicator">Page 1</span>
+            <button type="button" id="audit-btn-next" class="btn btn-icon">Next &raquo;</button>
+          </div>
+          <div id="audit-error" class="message error hidden" role="alert"></div>
+        </section>
       </section>
     </main>
   </div>
 
-  <!-- Create / Edit API Key Modal — one modal for both, mirroring simply_ip_sync's
-       #create-key-modal (the ecosystem's reference key UX): the title, subtitle and submit label
-       switch between "Create API Key" and "Edit Key: <name>", and the same Key Name / Bound IPs /
-       global-scope grid is reused. On the Master key, only bound_ips is editable (AGENT.MD: the
-       Master key is immutable through the API except for its own bound_ips) — the name input is
-       disabled and the scope grid is replaced by a note. -->
-  <div id="create-key-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="create-key-modal-title">
+  <!-- Create / Edit API Key Modal -->
+  <div id="create-key-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="create-key-modal-title" aria-hidden="true">
     <div class="modal-card modal-card-form card">
       <div class="modal-header">
         <h3 id="create-key-modal-title">Create API Key</h3>
@@ -228,50 +251,50 @@
           </div>
         </div>
         <div id="kf-scopes-container">
-          <div class="permissions-grid mt-2 mb-4" id="kf-scopes-grid">
+          <div class="permissions-grid mt-2 mb-4" id="kf-scopes-grid" role="group" aria-label="Global permissions">
             <label class="checkbox-container"><input type="checkbox" id="kf-can-manage-keys" name="can_manage_keys" /> <span>can_manage_keys</span></label>
           </div>
           <p class="text-muted text-sm mt-2 mb-4 hidden" id="kf-scopes-note">
             Master key permissions are immutable; only bound_ips may be updated.
           </p>
         </div>
-        <!-- Edit mode only, on a non-Master key: Master bypasses group enforcement, so there is
-             nothing to assign. Each checkbox grants/revokes immediately on toggle — a separate
-             action from "Save Changes", which only ever touches name/bound_ips/can_manage_keys. -->
         <div class="form-group hidden" id="kf-groups-section">
-          <label title="Read-only Vault group scope for /feed/v1/* endpoints">Vault Group Access (read)</label>
+          <span id="kf-groups-label" class="field-label" title="Read-only Vault group scope for /feed/v1/* endpoints">Vault Group Access (read)</span>
           <small class="field-hint">Read-only Vault group scope: restricts which Vault groups this Daughter key's <code>/feed/v1/*</code> endpoints may pull from.</small>
-          <div id="kf-groups-list" class="permissions-grid mt-2 mb-4">
+          <div id="kf-groups-list" class="permissions-grid mt-2 mb-4" role="group" aria-labelledby="kf-groups-label">
             <span class="text-muted text-sm">Loading…</span>
           </div>
-          <div id="kf-groups-error" class="message error hidden"></div>
+          <div id="kf-groups-error" class="message error hidden" role="alert"></div>
         </div>
         <div class="form-actions mt-4">
           <button type="submit" class="btn btn-primary" id="kf-submit-btn">Create Key</button>
           <button type="button" id="kf-cancel" class="btn btn-cancel">Cancel</button>
         </div>
-        <div id="key-error" class="message error hidden"></div>
+        <div id="key-error" class="message error hidden" role="alert"></div>
       </form>
     </div>
   </div>
 
-  <!-- Secret Reveal Modal (used after key creation or rotation) — same layout as simply_ip_sync. -->
-  <div id="secret-reveal-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="secret-reveal-title">
+  <!-- Secret Reveal Modal -->
+  <div id="secret-reveal-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="secret-reveal-title" aria-hidden="true">
     <div class="modal-card card">
-      <h3 id="secret-reveal-title">API Key Created</h3>
+      <div class="modal-header">
+        <h3 id="secret-reveal-title">API Key Created</h3>
+        <button type="button" id="secret-reveal-close-x" class="btn-modal-close" aria-label="Close">&times;</button>
+      </div>
       <p class="subtitle">Copy both values now — the signing secret cannot be retrieved or displayed again.</p>
       <div id="minted-key-box" class="key-reveal">
         <div id="minted-api-key-row">
-          <div style="display:flex;justify-content:space-between;align-items:center;">
+          <div class="key-reveal-header">
             <span class="key-reveal-label">API Key:</span>
-            <button type="button" class="btn btn-secondary btn-sm" id="btn-copy-minted-key" style="padding:0.2rem 0.5rem;font-size:0.75rem;">Copy</button>
+            <button type="button" class="btn btn-secondary btn-sm btn-copy" id="btn-copy-minted-key">Copy</button>
           </div>
           <code id="minted-api-key" class="key-reveal-value"></code>
         </div>
         <div id="minted-signing-secret-row" class="mt-2">
-          <div style="display:flex;justify-content:space-between;align-items:center;">
+          <div class="key-reveal-header">
             <span class="key-reveal-label">Signing Secret:</span>
-            <button type="button" class="btn btn-secondary btn-sm" id="btn-copy-minted-secret" style="padding:0.2rem 0.5rem;font-size:0.75rem;">Copy</button>
+            <button type="button" class="btn btn-secondary btn-sm btn-copy" id="btn-copy-minted-secret">Copy</button>
           </div>
           <code id="minted-signing-secret" class="key-reveal-value"></code>
         </div>
@@ -282,9 +305,8 @@
     </div>
   </div>
 
-  <!-- Create Endpoint Modal — opened from the "+ Add Endpoint" toolbar button, matching
-       example/simply_ip_vault's "+ Add IP / Grant Access" → #manage-ip-modal pattern. -->
-  <div id="create-endpoint-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="create-endpoint-modal-title">
+  <!-- Create Endpoint Modal -->
+  <div id="create-endpoint-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="create-endpoint-modal-title" aria-hidden="true">
     <div class="modal-card modal-card-form card">
       <div class="modal-header">
         <h3 id="create-endpoint-modal-title">New Endpoint</h3>
@@ -302,10 +324,10 @@
           </div>
         </div>
         <div class="form-group">
-          <label for="ep-groups-list" title="Read-only Vault group scope for this /feed/v1/* endpoint">Vault groups <span class="required-marker">*</span></label>
-          <div class="permissions-grid" id="ep-groups-list"></div>
+          <span id="ep-groups-label" class="field-label" title="Read-only Vault group scope for this /feed/v1/* endpoint">Vault groups <span class="required-marker">*</span></span>
+          <div class="permissions-grid" id="ep-groups-list" role="group" aria-labelledby="ep-groups-label"></div>
           <small class="field-hint" id="ep-groups-hint"></small>
-          <div id="ep-groups-error" class="message error hidden"></div>
+          <div id="ep-groups-error" class="message error hidden" role="alert"></div>
         </div>
         <div class="form-grid">
           <div class="form-group">
@@ -325,25 +347,24 @@
             for no restriction (the default) — every client can fetch it.</small>
         </div>
         <div class="form-group">
-          <label>Filters</label>
-          <div class="permissions-grid">
-            <label class="checkbox-container"><input type="checkbox" id="ep-filter-rfc1918" /><span class="checkmark"></span>Filter RFC 1918</label>
-            <label class="checkbox-container"><input type="checkbox" id="ep-filter-bogons" /><span class="checkmark"></span>Filter bogons</label>
-            <label class="checkbox-container"><input type="checkbox" id="ep-filter-loopback" /><span class="checkmark"></span>Filter loopback</label>
+          <span id="ep-filters-label" class="field-label">Filters</span>
+          <div class="permissions-grid" role="group" aria-labelledby="ep-filters-label">
+            <label class="checkbox-container"><input type="checkbox" id="ep-filter-rfc1918" />Filter RFC 1918</label>
+            <label class="checkbox-container"><input type="checkbox" id="ep-filter-bogons" />Filter bogons</label>
+            <label class="checkbox-container"><input type="checkbox" id="ep-filter-loopback" />Filter loopback</label>
           </div>
         </div>
         <div class="form-actions mt-4">
-          <button type="submit" class="btn btn-primary">Create Endpoint</button>
+          <button type="submit" id="create-endpoint-submit" class="btn btn-primary">Create Endpoint</button>
           <button type="button" id="create-endpoint-cancel" class="btn btn-cancel">Cancel</button>
         </div>
-        <div id="endpoint-error" class="message error hidden"></div>
+        <div id="endpoint-error" class="message error hidden" role="alert"></div>
       </form>
     </div>
   </div>
 
-  <!-- Edit Endpoint Modal — every field creation offers, including Bound IPs (an endpoint is
-       unrestricted by default; this is where that's changed after the fact). -->
-  <div id="edit-endpoint-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="edit-endpoint-modal-title">
+  <!-- Edit Endpoint Modal -->
+  <div id="edit-endpoint-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="edit-endpoint-modal-title" aria-hidden="true">
     <div class="modal-card modal-card-form card">
       <div class="modal-header">
         <h3 id="edit-endpoint-modal-title">Edit Endpoint</h3>
@@ -362,10 +383,10 @@
           </div>
         </div>
         <div class="form-group">
-          <label for="edit-ep-groups-list" title="Read-only Vault group scope for this /feed/v1/* endpoint">Vault groups <span class="required-marker">*</span></label>
-          <div class="permissions-grid" id="edit-ep-groups-list"></div>
+          <span id="edit-ep-groups-label" class="field-label" title="Read-only Vault group scope for this /feed/v1/* endpoint">Vault groups <span class="required-marker">*</span></span>
+          <div class="permissions-grid" id="edit-ep-groups-list" role="group" aria-labelledby="edit-ep-groups-label"></div>
           <small class="field-hint" id="edit-ep-groups-hint"></small>
-          <div id="edit-ep-groups-error" class="message error hidden"></div>
+          <div id="edit-ep-groups-error" class="message error hidden" role="alert"></div>
         </div>
         <div class="form-grid">
           <div class="form-group">
@@ -385,24 +406,24 @@
             remove the restriction.</small>
         </div>
         <div class="form-group">
-          <label>Filters</label>
-          <div class="permissions-grid">
-            <label class="checkbox-container"><input type="checkbox" id="edit-ep-filter-rfc1918" /><span class="checkmark"></span>Filter RFC 1918</label>
-            <label class="checkbox-container"><input type="checkbox" id="edit-ep-filter-bogons" /><span class="checkmark"></span>Filter bogons</label>
-            <label class="checkbox-container"><input type="checkbox" id="edit-ep-filter-loopback" /><span class="checkmark"></span>Filter loopback</label>
+          <span id="edit-ep-filters-label" class="field-label">Filters</span>
+          <div class="permissions-grid" role="group" aria-labelledby="edit-ep-filters-label">
+            <label class="checkbox-container"><input type="checkbox" id="edit-ep-filter-rfc1918" />Filter RFC 1918</label>
+            <label class="checkbox-container"><input type="checkbox" id="edit-ep-filter-bogons" />Filter bogons</label>
+            <label class="checkbox-container"><input type="checkbox" id="edit-ep-filter-loopback" />Filter loopback</label>
           </div>
         </div>
         <div class="form-actions mt-4">
-          <button type="submit" class="btn btn-primary">Save Changes</button>
+          <button type="submit" id="edit-endpoint-submit" class="btn btn-primary">Save Changes</button>
           <button type="button" id="edit-endpoint-cancel" class="btn btn-cancel">Cancel</button>
         </div>
-        <div id="edit-endpoint-error" class="message error hidden"></div>
+        <div id="edit-endpoint-error" class="message error hidden" role="alert"></div>
       </form>
     </div>
   </div>
 
-  <!-- Reassignment Modal — shown when deleting a key that still owns endpoints. -->
-  <div id="reassign-dialog" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="reassign-dialog-title">
+  <!-- Reassignment Modal -->
+  <div id="reassign-dialog" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="reassign-dialog-title" aria-hidden="true">
     <div class="modal-card modal-card-form card">
       <div class="modal-header">
         <h3 id="reassign-dialog-title">This key owns endpoints</h3>
@@ -418,7 +439,7 @@
         <button id="reassign-cancel-btn" type="button" class="btn btn-cancel">Cancel</button>
         <button id="reassign-confirm-btn" type="button" class="btn btn-danger">Reassign &amp; delete</button>
       </div>
-      <div id="reassign-error" class="message error hidden"></div>
+      <div id="reassign-error" class="message error hidden" role="alert"></div>
     </div>
   </div>
 

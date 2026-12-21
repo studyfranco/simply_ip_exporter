@@ -75,11 +75,13 @@ def find_free_port() -> int:
 class CanonicalClient:
     """Minimal CANONICAL_V1 HMAC-SHA256 HTTP client."""
 
+    _cursor_lock = threading.Lock()
+    _last_ts_by_key: dict[tuple[str, str], int] = {}
+
     def __init__(self, base_url: str, api_key: str, signing_secret: str) -> None:
         self.base_url = base_url.rstrip("/")
         self.api_key = api_key
         self.signing_secret = signing_secret
-        self._last_ts = 0
 
     def sign_headers(
         self,
@@ -92,9 +94,14 @@ class CanonicalClient:
         if timestamp is not None:
             ts = timestamp
         else:
-            now = int(time.time())
-            next_ts = max(now, self._last_ts + 1)
-            self._last_ts = next_ts
+            cursor_key = (self.base_url, self.api_key)
+            with self._cursor_lock:
+                # Offset automatic API client timestamps behind wall-clock so consecutive
+                # Python requests never collide in ReplayGuard with browser Date.now() calls.
+                base_ts = int(time.time()) - 120
+                prev = self._last_ts_by_key.get(cursor_key, 0)
+                next_ts = max(base_ts, prev + 1)
+                self._last_ts_by_key[cursor_key] = next_ts
             ts = str(next_ts)
         msg = f"{method.upper()}\n{path_and_query}\n{ts}\n".encode("utf-8") + raw_body
         digest = hmac.new(self.signing_secret.encode("utf-8"), msg, hashlib.sha256).hexdigest()
@@ -167,6 +174,7 @@ class MockVaultServer:
         self.offline = False
         self.tombstoned = False
         self.tombstone_at = "2026-12-06T12:00:00"
+        self.extra_groups: list[dict[str, str]] = []
         self.requests_log: list[str] = []
         parent = self
 
@@ -189,13 +197,11 @@ class MockVaultServer:
                     return
                 parsed = urllib.parse.urlparse(self.path)
                 if parsed.path == "/api/groups":
-                    self._send(
-                        200,
-                        [
-                            {"id": parent.GROUP_MAIN_ID, "name": "Main_Ban"},
-                            {"id": parent.GROUP_EXTRA_ID, "name": "Extra_Ban"},
-                        ],
-                    )
+                    groups_payload = [
+                        {"id": parent.GROUP_MAIN_ID, "name": "Main_Ban"},
+                        {"id": parent.GROUP_EXTRA_ID, "name": "Extra_Ban"},
+                    ] + list(parent.extra_groups)
+                    self._send(200, groups_payload)
                     return
                 if parsed.path == "/api/ips":
                     qs = urllib.parse.parse_qs(parsed.query)
@@ -287,6 +293,7 @@ class ExporterDaemon:
         self._reader_thread = threading.Thread(target=_drain, daemon=True)
         self._reader_thread.start()
 
+        last_ready_err: str | None = None
         deadline = time.monotonic() + 20.0
         while time.monotonic() < deadline:
             if self._proc.poll() is not None:
@@ -298,10 +305,14 @@ class ExporterDaemon:
                 with urllib.request.urlopen(f"{self.base_url}/ready", timeout=1.0) as resp:
                     if resp.status == 200:
                         return
-            except OSError:
-                pass
+                    last_ready_err = f"HTTP {resp.status}"
+            except OSError as exc:
+                last_ready_err = f"{type(exc).__name__}: {exc}"
             time.sleep(0.1)
-        raise RuntimeError("Timed out waiting for simply_ip_exporter /ready:\n" + "\n".join(self.log_lines[-30:]))
+        raise RuntimeError(
+            f"Timed out waiting for simply_ip_exporter /ready (last_err={last_ready_err}):\n"
+            + "\n".join(self.log_lines[-30:])
+        )
 
     def client(self) -> CanonicalClient:
         return CanonicalClient(self.base_url, self.master_key, self.master_signing_secret)

@@ -55,7 +55,7 @@ Stores administrative authentication keys, global scopes, and CIDR network restr
 | Field | Type | Constraints | Description |
 | :--- | :--- | :--- | :--- |
 | `id` | UUID / String | PRIMARY KEY | Unique identifier for the API Key. |
-| `name` | String | NOT NULL | Human-readable label (e.g., "pfSense DMZ Exporter Admin"). |
+| `name` | Text | NOT NULL | Human-readable label (e.g., "pfSense DMZ Exporter Admin"). |
 | `prefix` | String | NOT NULL, INDEXED | Public identifier prefix (e.g., `sie_exp1`) for display/logs. |
 | `key_hash` | String | NOT NULL, UNIQUE, INDEXED | SHA-256 hash of the plaintext secret key. |
 | `signing_secret` | Text | NULLABLE | HMAC-SHA256 signing secret encrypted with XChaCha20-Poly1305 when `EXPORTER_ENCRYPTION_KEY` is set (`v1.xchacha20poly1305.<nonce>.<ct>`), or plain fallback (`v1.plain.<hex>`). Never returned by any read endpoint. |
@@ -83,7 +83,7 @@ Defines public feed routes exposed at `/feed/v1/<token_secret>/list.txt`.
 | :--- | :--- | :--- | :--- |
 | `id` | UUID / String | PRIMARY KEY | Unique identifier for the endpoint route. |
 | `owner_key_id` | UUID / String | NULLABLE, INDEXED (`idx_endpoints_owner_key_id`), FOREIGN KEY (`api_keys.id` ON DELETE SET NULL) | Key holding lifecycle authority over this endpoint route (§3). |
-| `name` | String | NOT NULL | Human-readable name (e.g. `pfBlockerNG_Blacklist_DMZ`). |
+| `name` | Text | NOT NULL | Human-readable name (e.g. `pfBlockerNG_Blacklist_DMZ`). |
 | `description` | Text | NULLABLE | Detailed summary of the endpoint purpose. |
 | `token_secret` | String | NOT NULL, UNIQUE, INDEXED (`idx_endpoints_token_secret`) | Unique random secret token used in the public URL path (`/feed/v1/<token_secret>/list.txt`). |
 | `vault_groups` | Text | NOT NULL | Comma-separated list of target group names/UUIDs fetched from `simply_ip_vault`. |
@@ -109,11 +109,11 @@ the system, so a scoped Daughter key seeing them would be an RBAC leak regardles
 | :--- | :--- | :--- | :--- |
 | `id` | UUID / String | PRIMARY KEY | Unique identifier for the audit log entry. |
 | `api_key_id` | UUID / String | NULLABLE, INDEXED (`idx_audit_logs_api_key_id`), FOREIGN KEY (`api_keys.id` ON DELETE SET NULL) | The key that performed the action. `NULL` once that key is later deleted — the row survives, only the live link is severed. |
-| `api_key_name` | String | NOT NULL | The acting key's name, denormalized at write time. Survives the key's deletion, unlike `api_key_id`. |
+| `api_key_name` | Text | NOT NULL | The acting key's name, denormalized at write time. Survives the key's deletion, unlike `api_key_id`. |
 | `api_key_prefix` | String | NOT NULL | The acting key's prefix, denormalized for the same reason as `api_key_name`. |
 | `client_ip` | String | NOT NULL | The caller's resolved client IP (see `middleware::ClientIp`), as text. |
 | `action` | String | NOT NULL, INDEXED (`idx_audit_logs_action`) | Operation type: `KEY_CREATE`, `KEY_UPDATE`, `KEY_DELETE`, `KEY_ROTATE`, `KEY_SECRET_ROTATE`, `ENDPOINT_CREATE`, `ENDPOINT_UPDATE`, `ENDPOINT_DELETE`, `ENDPOINT_OWNER_REASSIGN`. |
-| `target_resource` | String | NULLABLE | The resource the action targeted, rendered as `kind:id (name)` (e.g. `endpoint:3f2a... (pfBlockerNG DMZ Feed)`). |
+| `target_resource` | Text | NULLABLE | The resource the action targeted, rendered as `kind:id (name)` (e.g. `endpoint:3f2a... (pfBlockerNG DMZ Feed)`). |
 | `details` | Text | NULLABLE | Additional context — which fields changed on an update, or a short human-readable summary. |
 | `timestamp` | DateTimeUtc | NOT NULL, INDEXED (`idx_audit_logs_timestamp`) | Log entry creation timestamp (UTC). |
 
@@ -144,7 +144,7 @@ There is exactly one right to grant — read — so a grant's mere existence *is
 | `id` | UUID / String | PRIMARY KEY | Unique identifier for the grant. |
 | `api_key_id` | UUID / String | NOT NULL, FOREIGN KEY (`api_keys.id` ON DELETE CASCADE) | The local key this grant applies to. |
 | `vault_group_id` | UUID / String | NOT NULL | The Vault group's own id, exactly as Vault assigned it. **Not** a local foreign key — Vault is a separate service reachable only over HTTP, so this database cannot enforce referential integrity against it. |
-| `vault_group_name` | String | NOT NULL | The group's name as observed at grant time (or the cleanup worker's last successful refresh) — used for both display and `vault_groups` enforcement without a live Vault call on every use. |
+| `vault_group_name` | Text | NOT NULL | The group's name as observed at grant time (or the cleanup worker's last successful refresh) — used for both display and `vault_groups` enforcement without a live Vault call on every use. |
 | `created_at` | DateTimeUtc | NOT NULL | Grant timestamp (UTC). |
 
 Unique index on (`api_key_id`, `vault_group_id`): one grant per (key, group) pair — granting an
