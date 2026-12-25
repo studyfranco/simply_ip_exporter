@@ -4,8 +4,35 @@ on:
   push:
     branches: [ "master" ]
     tags: [ 'v*.*.*' ]
+    paths:
+      - 'src/**'
+      - 'tests/**'
+      - 'vendor/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.cargo/**'
+      - '.forgejo/workflows/**'
+      - '.github/workflows/**'
+      - 'scripts/**'
+      - 'Dockerfile*'
+      - '.dockerignore'
+      - 'docker-compose.yml'
   pull_request:
     branches: [ "master" ]
+    paths:
+      - 'src/**'
+      - 'tests/**'
+      - 'vendor/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.cargo/**'
+      - '.forgejo/workflows/**'
+      - '.github/workflows/**'
+      - 'scripts/**'
+      - 'Dockerfile*'
+      - '.dockerignore'
+      - 'docker-compose.yml'
+  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -33,6 +60,9 @@ jobs:
         env:
           API_TOKEN: ${{ github.token }}
           REG_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
+          BEFORE_SHA: ${{ github.event.before }}
+          SELF_CONTEXT: "CI Fmt / fmt (push)"
+          FORCE_ALL: ${{ (github.event_name == 'workflow_dispatch' || github.ref_type == 'tag') && 'true' || 'false' }}
           DISPATCH_REF: master
           WAIT_CONTEXTS: "CI Rust / rust (push),CI Web / web (push),CI Audit / audit (push)"
           DISPATCH_WORKFLOWS: "ci-e2e.yml"

@@ -5,6 +5,9 @@ const {
   GITHUB_REPOSITORY,
   HEAD_SHA,
   GITHUB_SHA,
+  BEFORE_SHA = '',
+  SELF_CONTEXT = '',
+  FORCE_ALL = 'false',
   API_TOKEN,
   REG_TOKEN,
   WAIT_CONTEXTS = '',
@@ -135,9 +138,92 @@ async function dispatchOne(file) {
   throw lastErr || new Error(`Failed to dispatch ${file}`);
 }
 
+function matchGlob(file, pattern) {
+  let regexStr = '';
+  for (let i = 0; i < pattern.length; i++) {
+    const c = pattern[i];
+    if (c === '*') {
+      if (pattern[i + 1] === '*') {
+        if (pattern[i + 2] === '/') {
+          regexStr += '(?:.*/)?';
+          i += 2;
+        } else {
+          regexStr += '.*';
+          i += 1;
+        }
+      } else {
+        regexStr += '[^/]*';
+      }
+    } else if ('.+^${}()|[]\\'.includes(c)) {
+      regexStr += '\\' + c;
+    } else {
+      regexStr += c;
+    }
+  }
+  return new RegExp(`^${regexStr}$`).test(file);
+}
+
+const CONTEXT_PATHS = {
+  'CI Rust / rust (push)': [
+    'src/**', 'tests/**', 'vendor/**', 'static/**', 'tests_blackbox/**',
+    'Cargo.toml', 'Cargo.lock', '.cargo/**',
+    '.forgejo/workflows/**', '.github/workflows/**', 'scripts/**',
+    'Dockerfile*', '.dockerignore', 'docker-compose.yml',
+  ],
+  'CI Fmt / fmt (push)': [
+    'src/**', 'tests/**', 'vendor/**', 'Cargo.toml', 'Cargo.lock', '.cargo/**',
+    '.forgejo/workflows/**', '.github/workflows/**', 'scripts/**',
+    'Dockerfile*', '.dockerignore', 'docker-compose.yml',
+  ],
+  'CI Audit / audit (push)': [
+    'src/**', 'tests/**', 'vendor/**', 'Cargo.toml', 'Cargo.lock', '.cargo/**',
+    '.forgejo/workflows/**', '.github/workflows/**', 'scripts/**',
+    'Dockerfile*', '.dockerignore', 'docker-compose.yml',
+    'docs/**', 'README.md', 'AGENT.MD', 'tests_blackbox/**',
+  ],
+  'CI Web / web (push)': [
+    'static/**', 'public/**', 'frontend/**', '**/*.html', '**/*.css',
+    '**/*.js', '**/*.svg', 'tests_blackbox/**', '.forgejo/workflows/**', '.github/workflows/**',
+  ],
+};
+
+function contextTriggered(ctx, changedFiles) {
+  if (!changedFiles) return true; // Fail closed: require peer if diff unavailable.
+  const pats = CONTEXT_PATHS[ctx];
+  if (!pats) return true;
+  return changedFiles.some((f) => pats.some((p) => matchGlob(f, p)));
+}
+
+async function fetchChangedFiles(targetSha) {
+  if (FORCE_ALL === 'true') return null;
+  if (!/^[0-9a-f]{40}$/i.test(BEFORE_SHA) || /^0+$/.test(BEFORE_SHA)) return null;
+  try {
+    const url = `${GITHUB_SERVER_URL}/api/v1/repos/${GITHUB_REPOSITORY}/compare/${BEFORE_SHA}...${targetSha}`;
+    const body = await fetchJsonWithFallback(url);
+    const files = (body && Array.isArray(body.files)) ? body.files : null;
+    if (!files || files.length === 0) return null;
+    const paths = files
+      .flatMap((f) => [f.filename || f.name || '', f.previous_filename || ''])
+      .filter(Boolean);
+    return paths.length > 0 ? paths : null;
+  } catch (err) {
+    console.warn(`Could not fetch changed files (${err.message}); requiring all peers.`);
+    return null;
+  }
+}
+
 async function main() {
   let byCtx = new Map();
   let byTitle = new Map();
+  const changedFiles = await fetchChangedFiles(sha);
+  if (changedFiles) {
+    console.log(`Changed files (${changedFiles.length}): ${changedFiles.slice(0, 20).join(', ')}`);
+    const rustRelevant = contextTriggered('CI Rust / rust (push)', changedFiles);
+    if (!rustRelevant) {
+      console.log('No Rust/CI/Dockerfile changes detected; skipping Layer 2 E2E dispatch.');
+      return;
+    }
+  }
 
   if (waitCtxs.length > 0 || targetCtxs.some(Boolean)) {
     const statusUrl = `${GITHUB_SERVER_URL}/api/v1/repos/${GITHUB_REPOSITORY}/commits/${sha}/status`;
@@ -149,6 +235,11 @@ async function main() {
   }
 
   for (const ctx of waitCtxs) {
+    if (ctx === SELF_CONTEXT) continue;
+    if (!contextTriggered(ctx, changedFiles)) {
+      console.log(`Peer status ${ctx}: not triggered by changed paths; skipping wait.`);
+      continue;
+    }
     const st = byCtx.get(ctx) || 'missing';
     console.log(`Peer status ${ctx}: ${st}`);
     if (st !== 'success') {

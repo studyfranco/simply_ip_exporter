@@ -4,8 +4,31 @@ on:
   push:
     branches: [ "master" ]
     tags: [ 'v*.*.*' ]
+    paths:
+      - 'static/**'
+      - 'public/**'
+      - 'frontend/**'
+      - '**/*.html'
+      - '**/*.css'
+      - '**/*.js'
+      - '**/*.svg'
+      - 'tests_blackbox/**'
+      - '.forgejo/workflows/**'
+      - '.github/workflows/**'
   pull_request:
     branches: [ "master" ]
+    paths:
+      - 'static/**'
+      - 'public/**'
+      - 'frontend/**'
+      - '**/*.html'
+      - '**/*.css'
+      - '**/*.js'
+      - '**/*.svg'
+      - 'tests_blackbox/**'
+      - '.forgejo/workflows/**'
+      - '.github/workflows/**'
+  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -37,6 +60,9 @@ jobs:
         env:
           API_TOKEN: ${{ github.token }}
           REG_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
+          BEFORE_SHA: ${{ github.event.before }}
+          SELF_CONTEXT: "CI Web / web (push)"
+          FORCE_ALL: ${{ (github.event_name == 'workflow_dispatch' || github.ref_type == 'tag') && 'true' || 'false' }}
           DISPATCH_REF: master
           WAIT_CONTEXTS: "CI Rust / rust (push),CI Fmt / fmt (push),CI Audit / audit (push)"
           DISPATCH_WORKFLOWS: "ci-e2e.yml"
