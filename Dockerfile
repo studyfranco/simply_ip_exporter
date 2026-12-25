@@ -18,7 +18,7 @@ RUN set -x \
 RUN cargo build --release
 
 # Runtime stage
-FROM ghcr.io/studyfranco/docker-baseimages-debian:testing
+FROM docker-baseimages-debian:testing-minimal
 
 RUN set -x \
     && apt update \
@@ -27,19 +27,15 @@ RUN set -x \
     && apt autopurge -yy \
     && apt clean autoclean -y \
     && rm -rf /var/cache/* /var/lib/apt/lists/* /var/log/* /var/tmp/* /tmp/* \
-    && groupadd --system --gid 10001 exporter \
-    && useradd --system --uid 10001 --gid exporter --no-create-home --home-dir /app --shell /usr/sbin/nologin exporter \
     && mkdir -p /app/data
 
 WORKDIR /app
 
-# Copy the binary and static files (kept root-owned read-only; only /app/data is writable)
+# Copy the binary and static files (root-owned, read-only).
+# Image is rootless-compatible: set `user:` in docker-compose.yml (or `--user`)
+# and mount a writable host directory at /app/data owned by that UID:GID.
 COPY --from=builder /app/target/release/simply_ip_exporter /usr/local/bin/simply_ip_exporter
 COPY static /app/static
-
-RUN chown -R exporter:exporter /app/data
-
-USER 10001:10001
 
 # Expose API/Frontend port
 EXPOSE 3002

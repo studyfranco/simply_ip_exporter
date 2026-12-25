@@ -20,9 +20,13 @@ services:
       # - VAULT_API_KEY_FILE=/run/secrets/vault_api_key
       # - VAULT_SIGNING_SECRET_FILE=/run/secrets/vault_signing_secret
       # - TRUSTED_PROXIES=
+    # Rootless-compatible image (no hardcoded USER in Dockerfile).
+    # Defaults to host UID:GID 1000:1000 owning ./data; override with UID/GID env vars.
+    # Under rootless Podman/Docker without keep-id, pass UID=0 GID=0 or override `user:` locally.
+    user: "${UID:-1000}:${GID:-1000}"
     volumes:
-      # Pre-create and chown host ./data to UID:GID 10001:10001 before first boot:
-      #   mkdir -p data && sudo chown 10001:10001 data
+      # Pre-create host ./data owned by the configured `user:` UID:GID before first boot:
+      #   mkdir -p data
       - ./data:/app/data
     networks:
       - isolate

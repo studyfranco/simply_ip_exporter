@@ -27,15 +27,7 @@ In production, attach the exporter only to the internal Docker `isolate` bridge.
 Expose feeds through an ingress path on the host or LAN, or a reverse proxy joined
 to both `ext` and `isolate`. The exporter requires no outbound Internet route.
 
-```
-                     HMAC-signed, outbound                 unauthenticated, URL-secret
-  simply_ip_vault  <───────────────────────  simply_ip_exporter  ───────────────────────>  pfSense
-  (source of truth)     GET /api/ips              (DMZ host)         GET /feed/v1/<token>/list.txt
-                                                        │
-                                                        ▼
-                                              SQLite (config only:
-                                              api_keys, endpoints)
-```
+![simply_ip_exporter architecture](docs/assets/architecture.svg)
 
 `simply_ip_exporter` is designed to sit in a DMZ, one hop closer to the firewalls that consume its
 feeds than the vault it reads from — a compromise of the exporter should not hand an attacker
@@ -100,18 +92,19 @@ cargo run
 ### Docker
 
 ```sh
-mkdir -p data && sudo chown 10001:10001 data
+mkdir -p data
 docker compose up --build
 ```
 
-The `docker-compose.yml` builds the image running as UID/GID `10001:10001`, attaches strictly to
-the internal `isolate` bridge (no published host ports; see
-[docs/specs/GOALS.md](docs/specs/GOALS.md)), and persists the SQLite configuration database under
-`./data`. Expose `/feed/v1/*` via a reverse proxy attached to both `ext` and `isolate`, or add a
-local `docker-compose.override.yml` on a non-internal bridge publishing `127.0.0.1:3002:3002` for
-development. Set `VAULT_BASE_URL`, `VAULT_API_KEY`, `VAULT_SIGNING_SECRET`, and
-`EXPORTER_ENCRYPTION_KEY` (preferring `*_FILE` or `/run/secrets/<lowercase_var>`) to enable
-encrypted secrets and syncing.
+The `Dockerfile` produces a rootless-compatible image (no hardcoded `USER`; configure `user:` in
+`docker-compose.yml` to match the host UID:GID owning `./data`). The `docker-compose.yml` attaches
+strictly to the internal `isolate` bridge (no published host ports; see
+[docs/specs/GOALS.md](docs/specs/GOALS.md)), and persists the SQLite (or PostgreSQL via
+`DATABASE_URL`) configuration database under `./data`. Expose `/feed/v1/*` via a reverse proxy
+attached to both `ext` and `isolate`, or add a local `docker-compose.override.yml` on a
+non-internal bridge publishing `127.0.0.1:3002:3002` for development. Set `VAULT_BASE_URL`,
+`VAULT_API_KEY`, `VAULT_SIGNING_SECRET`, and `EXPORTER_ENCRYPTION_KEY` (preferring `*_FILE` or
+`/run/secrets/<lowercase_var>`) to enable encrypted secrets and syncing.
 
 ### First admin API call
 
@@ -157,7 +150,7 @@ Secret-bearing variables (`EXPORTER_ENCRYPTION_KEY`, `VAULT_BASE_URL`, `VAULT_AP
 | :--- | :--- | :--- |
 | `BIND_HOST` / `HOST` | `0.0.0.0` | Listen address. `BIND_HOST` takes precedence if both are set. |
 | `PORT` | `3002` | Listen port. |
-| `DATABASE_URL` | `sqlite://simply_ip_exporter.db?mode=rwc` | SQLite connection string for **configuration only** (`api_keys`, `endpoints`). |
+| `DATABASE_URL` | `sqlite://simply_ip_exporter.db?mode=rwc` | SQLite (default) or PostgreSQL connection string for **configuration only** (`api_keys`, `endpoints`, `audit_logs`). |
 | `EXPORTER_ENCRYPTION_KEY` | *(unset)* | 64 hex characters (32 bytes). Encrypts `api_keys.signing_secret` at rest with XChaCha20-Poly1305. Unset means secrets are stored hex-encoded but unencrypted — fine for local dev, not for production. Generate with `openssl rand -hex 32`. |
 | `VAULT_BASE_URL` | *(unset)* | Base URL of the `simply_ip_vault` instance to sync from, e.g. `http://vault.example.test:3000`. Sync stays idle (feeds remain empty) until this and the two variables below are all set. |
 | `VAULT_API_KEY` | *(unset)* | The `X-API-Key` used to authenticate outbound requests to Vault. Should belong to a Vault key scoped `can_read`-only on the groups this exporter needs. |
@@ -303,7 +296,8 @@ audit-log traversal. It needs the reference `example/simply_ip_vault` checkout, 
 `curl`/`jq`/`cargo`/`openssl` on `PATH`.
 
 ## Last Update
-2026-12-15
+2026-12-25
+- Aligned `Dockerfile` with ecosystem v2 conventions (`rust:slim` builder, `docker-baseimages-debian:testing-minimal` runtime without pinned digests, rootless-compatible with no hardcoded `USER`, configurable via `user:` in `docker-compose.yml`).
+- Replaced the README ASCII architecture diagram with `docs/assets/architecture.svg` and updated Docker rootless guidance.
 - Adopted STDD v1.3.0 (`docs/specs/FEATURES.md` `REQ-001`..`REQ-014`, `docs/contracts/UI_CONTRACT.md`, `tests_blackbox/` API + Chromium CDP browser suite, `scripts/verify_req_traceability.sh`, and multi-stage CI).
 - Organized durable documentation under `docs/` indexed by `docs/INDEX.md` (with `README.md` and `AGENT.MD` as the sole root Markdown files and zero working/scratch `.md` files in Git).
-- Applied Breeze Dark UI parity (`.identity-pill` header badge, opacity-only `fadeIn`, `#383e45`/`#565b63` login card & modal surfaces) and updated `Cargo.lock` (`pin-project-lite` `0.2.19`) for zero-ignore `cargo audit --deny warnings`.

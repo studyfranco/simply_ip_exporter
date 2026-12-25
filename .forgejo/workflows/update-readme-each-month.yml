@@ -15,6 +15,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Set up git identity
         run: |
@@ -30,10 +32,13 @@ jobs:
           ' README.md > README.tmp && mv README.tmp README.md
 
       - name: Commit changes if needed
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TODAY=$(date -u +'%Y-%m-%d')
           git add README.md
           if ! git diff --cached --quiet; then
             git commit -m "chore: monthly Last Update set to $TODAY"
-            git push
+            AUTH_HEADER="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+            git -c "http.extraheader=AUTHORIZATION: basic ${AUTH_HEADER}" push
           fi
