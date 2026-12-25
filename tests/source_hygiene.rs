@@ -695,6 +695,7 @@ fn check_manifest(source: &str) -> Vec<String> {
     for (path, expected) in [
         ("package.edition", "2024"),
         ("lints.rust.unsafe_code", "forbid"),
+        ("lints.rust.missing_docs", "warn"),
         ("lints.clippy.all", "warn"),
         ("lints.clippy.pedantic", "warn"),
     ] {
@@ -780,6 +781,7 @@ fn the_manifest_check_rejects_policy_regressions() {
         edition = '2024' # rust-version = "ignore this"
         [lints.rust]
         unsafe_code = { level = "forbid", priority = 0 }
+        missing_docs = "warn"
         [lints.clippy]
         all = { priority = -2, level = "warn" }
         pedantic = "warn"
@@ -797,13 +799,14 @@ fn the_manifest_check_rejects_policy_regressions() {
     let bad = good
         .replace("'2024'", "\"2021\"\nrust-version = '1.85'")
         .replace("\"forbid\"", "\"warn\"")
+        .replace("missing_docs = \"warn\"", "")
         .replace(
             "pedantic = \"warn\"",
             "pedantic = 'allow'\nother = { level = \"allow\" }",
         )
         .replace("\"sqlx-postgres\", # another backend", "");
     let violations = check_manifest(&bad);
-    assert_eq!(violations.len(), 7, "{violations:#?}");
+    assert_eq!(violations.len(), 8, "{violations:#?}");
 }
 
 const CLIPPY_SUPPRESSIONS: &[&str] = &[
@@ -2155,4 +2158,466 @@ fn documentation_hygiene_rejects_working_reports_and_unindexed_docs() {
         ],
     );
     assert_eq!(missing, vec!["contracts/ORPHAN.md"]);
+}
+
+fn strip_yaml_comment(raw: &str) -> &str {
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut escaped = false;
+    let bytes = raw.as_bytes();
+    for (idx, &byte) in bytes.iter().enumerate() {
+        if in_double && escaped {
+            escaped = false;
+            continue;
+        }
+        match byte {
+            b'\\' if in_double => escaped = true,
+            b'\'' if !in_double => in_single = !in_single,
+            b'"' if !in_single => in_double = !in_double,
+            b'#' if !in_single
+                && !in_double
+                && (idx == 0 || bytes[idx - 1].is_ascii_whitespace()) =>
+            {
+                return &raw[..idx];
+            }
+            _ => {}
+        }
+    }
+    raw
+}
+
+fn unquote_yaml_scalar(raw: &str) -> &str {
+    let trimmed = raw.trim();
+    if trimmed.len() >= 2
+        && ((trimmed.starts_with('"') && trimmed.ends_with('"'))
+            || (trimmed.starts_with('\'') && trimmed.ends_with('\'')))
+    {
+        &trimmed[1..trimmed.len() - 1]
+    } else {
+        trimmed
+    }
+}
+
+fn yaml_key_value(line: &str) -> Option<(&str, &str)> {
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut escaped = false;
+    for (idx, ch) in line.char_indices() {
+        if in_double && escaped {
+            escaped = false;
+            continue;
+        }
+        match ch {
+            '\\' if in_double => escaped = true,
+            '\'' if !in_double => in_single = !in_single,
+            '"' if !in_single => in_double = !in_double,
+            ':' if !in_single && !in_double => {
+                let key = unquote_yaml_scalar(&line[..idx]);
+                let val = line[idx + 1..].trim();
+                return (!key.is_empty()).then_some((key, val));
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn dockerignore_violations(source: &str) -> Vec<String> {
+    let entries: HashSet<&str> = source
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .collect();
+    let mut violations = Vec::new();
+    for required in [
+        "target/",
+        "Cargo.lock",
+        ".git/",
+        "example/",
+        ".claude/",
+        "data/",
+        "**/*.db*",
+        "**/*.sqlite*",
+        "**/__pycache__/",
+        "**/.env*",
+        "**/*.pem",
+        "**/*.key",
+    ] {
+        if !entries.contains(required) {
+            violations.push(format!(".dockerignore must exclude {required:?}"));
+        }
+    }
+    for entry in entries {
+        if entry.starts_with('!') {
+            violations.push(format!(
+                ".dockerignore must not use negation rule {entry:?}"
+            ));
+        }
+    }
+    violations.sort();
+    violations
+}
+
+fn compose_flow_items(value: &str) -> Option<Vec<&str>> {
+    let inner = value.trim().strip_prefix('[')?.strip_suffix(']')?;
+    Some(
+        inner
+            .split(',')
+            .map(unquote_yaml_scalar)
+            .filter(|s| !s.is_empty())
+            .collect(),
+    )
+}
+
+fn is_loopback_port_spec(spec: &str) -> bool {
+    let spec = unquote_yaml_scalar(spec);
+    spec.starts_with("127.0.0.1:") || spec.starts_with("[::1]:")
+}
+
+fn check_compose_ports_value(value: &str, violations: &mut Vec<String>) {
+    if let Some(items) = compose_flow_items(value) {
+        for item in items {
+            if !is_loopback_port_spec(item) {
+                violations.push(format!(
+                    "docker-compose.yml must not expose non-loopback port {item:?}"
+                ));
+            }
+        }
+    } else if !value.is_empty() && !is_loopback_port_spec(value) {
+        violations.push(format!(
+            "docker-compose.yml must not expose non-loopback port {value:?}"
+        ));
+    }
+}
+
+fn check_compose_service_network(name: &str, attached: &mut Vec<String>, errs: &mut Vec<String>) {
+    if name == "isolate" {
+        attached.push(name.to_owned());
+    } else {
+        errs.push(format!(
+            "docker-compose.yml must not attach non-isolate network {name:?}"
+        ));
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ComposeSection {
+    Other,
+    Services,
+    Networks,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ServiceSub {
+    Other,
+    Networks,
+    Ports,
+}
+
+fn check_compose_service_entry(
+    indent: usize,
+    trimmed: &str,
+    service_sub: &mut ServiceSub,
+    attached: &mut Vec<String>,
+    violations: &mut Vec<String>,
+) {
+    if indent == 4 {
+        *service_sub = ServiceSub::Other;
+        let Some((key, val)) = yaml_key_value(trimmed) else {
+            return;
+        };
+        match key {
+            "network_mode" => violations
+                .push("docker-compose.yml must not set network_mode on services".to_owned()),
+            "networks" => {
+                *service_sub = ServiceSub::Networks;
+                if let Some(items) = compose_flow_items(val) {
+                    for item in items {
+                        check_compose_service_network(item, attached, violations);
+                    }
+                }
+            }
+            "ports" => {
+                *service_sub = ServiceSub::Ports;
+                check_compose_ports_value(val, violations);
+            }
+            _ => {}
+        }
+        return;
+    }
+    if indent < 6 {
+        return;
+    }
+    match *service_sub {
+        ServiceSub::Networks => {
+            if let Some(rest) = trimmed.strip_prefix('-') {
+                check_compose_service_network(unquote_yaml_scalar(rest), attached, violations);
+            } else if indent == 6
+                && let Some((net, _)) = yaml_key_value(trimmed)
+            {
+                check_compose_service_network(net, attached, violations);
+            }
+        }
+        ServiceSub::Ports => {
+            if let Some(rest) = trimmed.strip_prefix('-') {
+                let item = rest.trim();
+                if yaml_key_value(item).is_some() && !is_loopback_port_spec(item) {
+                    violations.push(
+                        "docker-compose.yml must not use long-syntax ports mapping".to_owned(),
+                    );
+                } else {
+                    check_compose_ports_value(item, violations);
+                }
+            } else if matches!(yaml_key_value(trimmed), Some(("published" | "target", _))) {
+                violations
+                    .push("docker-compose.yml must not use long-syntax ports mapping".to_owned());
+            }
+        }
+        ServiceSub::Other => {}
+    }
+}
+
+fn compose_isolation_violations(source: &str) -> Vec<String> {
+    let mut violations = Vec::new();
+    let mut section = ComposeSection::Other;
+    let mut current_service: Option<String> = None;
+    let mut service_sub = ServiceSub::Other;
+    let mut service_networks: Vec<(String, Vec<String>)> = Vec::new();
+    let mut in_isolate_def = false;
+    let mut isolate_internal = false;
+
+    for raw in source.lines() {
+        let line = strip_yaml_comment(raw);
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let indent = line.len() - line.trim_start().len();
+
+        if indent == 0 {
+            in_isolate_def = false;
+            current_service = None;
+            service_sub = ServiceSub::Other;
+            section = match yaml_key_value(trimmed) {
+                Some(("version", _)) => {
+                    violations.push(
+                        "docker-compose.yml must omit deprecated top-level version:".to_owned(),
+                    );
+                    ComposeSection::Other
+                }
+                Some(("services", _)) => ComposeSection::Services,
+                Some(("networks", _)) => ComposeSection::Networks,
+                _ => ComposeSection::Other,
+            };
+            continue;
+        }
+
+        match section {
+            ComposeSection::Networks if indent == 2 => {
+                in_isolate_def = matches!(yaml_key_value(trimmed), Some(("isolate", _)));
+            }
+            ComposeSection::Networks if indent == 4 && in_isolate_def => {
+                if let Some(("internal", val)) = yaml_key_value(trimmed)
+                    && unquote_yaml_scalar(val) == "true"
+                {
+                    isolate_internal = true;
+                }
+            }
+            ComposeSection::Services if indent == 2 => {
+                service_sub = ServiceSub::Other;
+                if let Some((svc, _)) = yaml_key_value(trimmed) {
+                    current_service = Some(svc.to_owned());
+                    service_networks.push((svc.to_owned(), Vec::new()));
+                }
+            }
+            ComposeSection::Services => {
+                if let Some((_, attached)) = service_networks
+                    .last_mut()
+                    .filter(|(name, _)| Some(name) == current_service.as_ref())
+                {
+                    check_compose_service_entry(
+                        indent,
+                        trimmed,
+                        &mut service_sub,
+                        attached,
+                        &mut violations,
+                    );
+                }
+            }
+            ComposeSection::Networks | ComposeSection::Other => {}
+        }
+    }
+
+    if !isolate_internal {
+        violations
+            .push("docker-compose.yml must define networks.isolate with internal: true".to_owned());
+    }
+    if service_networks.is_empty() {
+        violations.push("docker-compose.yml must define at least one service".to_owned());
+    }
+    for (svc, attached) in service_networks {
+        if !attached.iter().any(|n| n == "isolate") {
+            violations.push(format!(
+                "docker-compose.yml service {svc:?} must attach isolate network"
+            ));
+        }
+    }
+    violations
+}
+
+fn extract_uses_values(line: &str) -> Vec<&str> {
+    let stripped = line.strip_prefix('-').map_or(line, str::trim_start);
+    let mut found = Vec::new();
+    if let Some(("uses", val)) = yaml_key_value(stripped) {
+        found.push(unquote_yaml_scalar(val));
+        return found;
+    }
+    if let Some(start) = stripped.find('{')
+        && let Some(end) = stripped.rfind('}')
+        && end > start
+    {
+        for entry in stripped[start + 1..end].split(',') {
+            if let Some(("uses", val)) = yaml_key_value(entry.trim()) {
+                found.push(unquote_yaml_scalar(val));
+            }
+        }
+    }
+    found
+}
+
+fn workflow_sha_pin_violations(path: &str, source: &str) -> Vec<String> {
+    let mut violations = Vec::new();
+    for (idx, raw) in source.lines().enumerate() {
+        let line = strip_yaml_comment(raw).trim();
+        for action_ref in extract_uses_values(line) {
+            if action_ref.contains("@main") {
+                violations.push(format!(
+                    "{path}:{}: uses forbidden @main ({action_ref})",
+                    idx + 1
+                ));
+                continue;
+            }
+            let is_pinned = action_ref.rsplit_once('@').is_some_and(|(name, sha)| {
+                !name.is_empty()
+                    && sha.len() == 40
+                    && sha
+                        .bytes()
+                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            });
+            if !is_pinned {
+                violations.push(format!(
+                    "{path}:{}: action is not pinned to a 40-char lowercase SHA ({action_ref})",
+                    idx + 1
+                ));
+            }
+        }
+    }
+    violations
+}
+
+#[test]
+fn docker_context_and_compose_enforce_isolation() {
+    assert!(
+        repo_path(".dockerignore").is_file(),
+        ".dockerignore must exist"
+    );
+    let ignore_violations = dockerignore_violations(&read(".dockerignore"));
+    assert_eq!(
+        ignore_violations,
+        [] as [String; 0],
+        "{ignore_violations:#?}"
+    );
+
+    let compose_violations = compose_isolation_violations(&read("docker-compose.yml"));
+    assert_eq!(
+        compose_violations,
+        [] as [String; 0],
+        "{compose_violations:#?}"
+    );
+}
+
+#[test]
+fn workflows_pin_all_actions_to_full_commit_shas() {
+    let workflows = files(".github", &["yml", "yaml"], true)
+        .into_iter()
+        .chain(files(".forgejo", &["yml", "yaml"], true))
+        .collect::<Vec<_>>();
+    assert!(!workflows.is_empty(), "expected CI workflow files");
+    let mut violations = Vec::new();
+    for path in workflows {
+        violations.extend(workflow_sha_pin_violations(&path, &read(&path)));
+    }
+    assert_eq!(violations, [] as [String; 0], "{violations:#?}");
+}
+
+#[test]
+fn docker_and_workflow_hygiene_checks_reject_regressions() {
+    let bad_ignore = "target/\n*.db*\n__pycache__/\n.env*\n!./Cargo.lock\n!.env\n";
+    let ignore_errs = dockerignore_violations(bad_ignore);
+    assert!(
+        ignore_errs
+            .iter()
+            .any(|e| e.contains("negation rule \"!./Cargo.lock\""))
+            && ignore_errs
+                .iter()
+                .any(|e| e.contains("negation rule \"!.env\""))
+            && ignore_errs.len() == 13,
+        "{ignore_errs:#?}"
+    );
+
+    let bad_compose = concat!(
+        "\"version\": '3.8'\n",
+        "services:\n",
+        "  app:\n",
+        "    network_mode: host\n",
+        "    ports:\n",
+        "      -  \"8080:3002\"\n",
+        "      - \"[::]:3002:3002\"\n",
+        "      - target: 3002\n",
+        "        published: 3002\n",
+        "    networks: [\"ext\"]\n",
+        "  sidecar:\n",
+        "    networks:\n",
+        "      public: {}\n",
+        "networks:\n",
+        "  isolate:\n",
+        "    labels:\n",
+        "      internal: true\n",
+    );
+    let compose_errs = compose_isolation_violations(bad_compose);
+    assert!(
+        compose_errs.iter().any(|e| e.contains("version:"))
+            && compose_errs.iter().any(|e| e.contains("network_mode"))
+            && compose_errs.iter().any(|e| e.contains("8080:3002"))
+            && compose_errs.iter().any(|e| e.contains("[::]:3002:3002"))
+            && compose_errs.iter().any(|e| e.contains("long-syntax"))
+            && compose_errs.iter().any(|e| e.contains("\"ext\""))
+            && compose_errs.iter().any(|e| e.contains("\"public\""))
+            && compose_errs
+                .iter()
+                .any(|e| e.contains("networks.isolate with internal: true"))
+            && compose_errs
+                .iter()
+                .any(|e| e.contains("service \"app\" must attach isolate"))
+            && compose_errs
+                .iter()
+                .any(|e| e.contains("service \"sidecar\" must attach isolate")),
+        "{compose_errs:#?}"
+    );
+
+    let bad_wf = concat!(
+        "steps:\n",
+        "  - uses: actions/checkout@main\n",
+        "  -  \"uses\" : actions/checkout@v4\n",
+        "  - { name: bypass, uses: actions/checkout@v4 }\n",
+        "  - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0\n",
+        "  - uses: actions/checkout@11D5960A326750D5838078E36CF38B85AF677262\n",
+        "  - name: \"escaped \\\" # quote\"\n",
+    );
+    let wf_errs = workflow_sha_pin_violations("test.yml", bad_wf);
+    assert_eq!(wf_errs.len(), 4, "{wf_errs:#?}");
+    assert_eq!(
+        strip_yaml_comment("foo: \"a\\\" # b\" # tail"),
+        "foo: \"a\\\" # b\" "
+    );
 }
