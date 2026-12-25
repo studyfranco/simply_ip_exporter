@@ -12,8 +12,9 @@ then the frontend and test suites.
 | :--- | :--- |
 | `Cargo.toml` | Crate manifest. `futures` (0.3) backs `vault_client`'s bounded-parallel paging (`stream::iter(...).buffer_unordered(5)`). `sea-orm` (`2`, with `with-time`, `schema-sync`, SQLite/Postgres/MySQL drivers) + `sea-schema` (`0.18`), `axum` `0.8`, `ipnet` (aggregation), `reqwest` (`rustls`, no `native-tls`), `chacha20poly1305`/`hmac`/`sha2` (crypto), `time` (`0.3`), `uuid`. Dev-only: `oxc_allocator`/`oxc_parser`/`oxc_span` (`0.158`) for `tests/source_hygiene.rs`'s JS-syntax check. |
 | `Cargo.lock` | Gitignored local lockfile (generated on demand via `cargo generate-lockfile` by `scripts/pre_push.sh` / CI for `cargo audit --deny warnings`). |
-| `Dockerfile` | Two-stage build (`rust:slim` builder → `docker-baseimages-debian:testing` runtime). Exposes `3002`; `HEALTHCHECK` polls `/ready`, not `/health`, so an unhealthy container (DB down, Master unpinned) is taken out of rotation. |
-| `docker-compose.yml` | Single-service compose file binding `3002:3002`, persisting `./data` (config DB only), with commented-out Vault-sync env vars as a template. |
+| `Dockerfile` | Two-stage build (`rust:slim` builder → `docker-baseimages-debian:testing` runtime), running as non-root `10001:10001` with writable `/app/data` and read-only `/app/static`. Exposes `3002`; `HEALTHCHECK` polls `/ready`, not `/health`, so an unhealthy container (DB down, Master unpinned) is taken out of rotation. |
+| `docker-compose.yml` | Single-service compose file attached strictly to the internal `isolate` network (no global `ports:`), `cap_drop: [ALL]`, `no-new-privileges:true`, persisting `./data` (config DB only, UID/GID `10001:10001`), with commented-out `*_FILE` secret and Vault-sync templates. |
+| `.dockerignore` | Excludes build artifacts, `Cargo.lock`, `.git/`, `example/`, `.claude/`, `data/`, `*.db*`, `**/*.sqlite*`, `**/__pycache__/`, `**/*.pyc`, `**/.env*`, `**/*.pem`, and `**/*.key` from Docker build contexts. |
 | `.gitignore` | Excludes `target/*`, `*.db*`, `.claude/*`, `example/*`, `__pycache__/`, `*.pyc`. |
 | `AGENT.MD` | Normative architectural/security ruleset this crate was built against. Read this alongside `docs/INDEX.md`. |
 | `docs/INDEX.md` | Role-oriented documentation index covering `docs/`. |

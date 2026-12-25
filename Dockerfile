@@ -7,7 +7,6 @@ WORKDIR /app
 COPY Cargo.toml ./
 COPY vendor vendor
 COPY src src
-COPY static static
 
 RUN set -x \
     && apt update \
@@ -28,13 +27,19 @@ RUN set -x \
     && apt autopurge -yy \
     && apt clean autoclean -y \
     && rm -rf /var/cache/* /var/lib/apt/lists/* /var/log/* /var/tmp/* /tmp/* \
-    && mkdir -p /app
+    && groupadd --system --gid 10001 exporter \
+    && useradd --system --uid 10001 --gid exporter --no-create-home --home-dir /app --shell /usr/sbin/nologin exporter \
+    && mkdir -p /app/data
 
 WORKDIR /app
 
-# Copy the binary and static files
+# Copy the binary and static files (kept root-owned read-only; only /app/data is writable)
 COPY --from=builder /app/target/release/simply_ip_exporter /usr/local/bin/simply_ip_exporter
 COPY static /app/static
+
+RUN chown -R exporter:exporter /app/data
+
+USER 10001:10001
 
 # Expose API/Frontend port
 EXPOSE 3002

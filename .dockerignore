@@ -1,0 +1,14 @@
+target/
+Cargo.lock
+.git/
+example/
+.claude/
+data/
+*.db*
+**/*.db*
+**/*.sqlite*
+**/__pycache__/
+**/*.pyc
+**/.env*
+**/*.pem
+**/*.key

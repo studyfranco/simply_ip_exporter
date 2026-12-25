@@ -1,22 +1,35 @@
-version: '3.8'
-
 services:
   simply-ip-exporter:
     build: .
     container_name: simply_ip_exporter
-    ports:
-      - "3002:3002"
+    # Strict `isolate`-only attachment (see docs/specs/GOALS.md): expose `/feed/v1/*` via a
+    # reverse proxy attached to both `ext` and `isolate`, and keep `/api/*` restricted.
+    # Host `ports:` mappings are intentionally omitted here because Docker Engine disables NAT /
+    # port forwarding on `internal: true` bridges. For local dev without a reverse proxy, add a
+    # `docker-compose.override.yml` attaching a non-internal bridge with:
+    #   ports:
+    #     - "127.0.0.1:3002:3002"
     environment:
       - DATABASE_URL=sqlite://data/simply_ip_exporter.db?mode=rwc
       - RUST_LOG=info
       - BIND_HOST=0.0.0.0
       - PORT=3002
-      # - EXPORTER_ENCRYPTION_KEY=
+      # Prefer Docker secrets (`/run/secrets/<lowercase_var>`) or `*_FILE` over inline env vars.
+      # - EXPORTER_ENCRYPTION_KEY_FILE=/run/secrets/exporter_encryption_key
       # - VAULT_BASE_URL=http://simply-ip-vault:3000
-      # - VAULT_API_KEY=
-      # - VAULT_SIGNING_SECRET=
+      # - VAULT_API_KEY_FILE=/run/secrets/vault_api_key
+      # - VAULT_SIGNING_SECRET_FILE=/run/secrets/vault_signing_secret
+      # - TRUSTED_PROXIES=
     volumes:
+      # Pre-create and chown host ./data to UID:GID 10001:10001 before first boot:
+      #   mkdir -p data && sudo chown 10001:10001 data
       - ./data:/app/data
+    networks:
+      - isolate
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:3002/ready"]
@@ -24,3 +37,8 @@ services:
       timeout: 5s
       start_period: 30s
       retries: 3
+
+networks:
+  isolate:
+    driver: bridge
+    internal: true

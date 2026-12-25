@@ -100,13 +100,18 @@ cargo run
 ### Docker
 
 ```sh
+mkdir -p data && sudo chown 10001:10001 data
 docker compose up --build
 ```
 
-The local development `docker-compose.yml` builds the image, binds port `3002`, and persists
-the SQLite configuration database under `./data`. Set `VAULT_BASE_URL` /
-`VAULT_API_KEY` / `VAULT_SIGNING_SECRET` in the compose file's `environment:` block (or an
-`.env` file) to enable syncing.
+The `docker-compose.yml` builds the image running as UID/GID `10001:10001`, attaches strictly to
+the internal `isolate` bridge (no published host ports; see
+[docs/specs/GOALS.md](docs/specs/GOALS.md)), and persists the SQLite configuration database under
+`./data`. Expose `/feed/v1/*` via a reverse proxy attached to both `ext` and `isolate`, or add a
+local `docker-compose.override.yml` on a non-internal bridge publishing `127.0.0.1:3002:3002` for
+development. Set `VAULT_BASE_URL`, `VAULT_API_KEY`, `VAULT_SIGNING_SECRET`, and
+`EXPORTER_ENCRYPTION_KEY` (preferring `*_FILE` or `/run/secrets/<lowercase_var>`) to enable
+encrypted secrets and syncing.
 
 ### First admin API call
 
@@ -144,6 +149,9 @@ unavailable (it requires a secure context).
 ## Configuration
 
 All configuration is environment-variable driven; nothing security-relevant has a config file.
+Secret-bearing variables (`EXPORTER_ENCRYPTION_KEY`, `VAULT_BASE_URL`, `VAULT_API_KEY`,
+`VAULT_SIGNING_SECRET`) are resolved in strict precedence order: `<VAR>_FILE`, then
+`/run/secrets/<lowercase_var>`, then `<VAR>`.
 
 | Variable | Default | Description |
 | :--- | :--- | :--- |
