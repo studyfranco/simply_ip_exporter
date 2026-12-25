@@ -77,15 +77,16 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
-      - name: Install headless Chromium
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends chromium-browser || sudo apt-get install -y --no-install-recommends chromium
+      - name: Install headless Chrome
+        uses: browser-actions/setup-chrome@48ad923757ca74d66703209fe939badbdf80f2f4 # v2.2.0
+        id: chrome
 
       - name: Build binary
         run: cargo build
 
       - name: Run STDD black-box API and headless UI suite (test_ui_blackbox.py)
+        env:
+          CHROMIUM_BIN: ${{ steps.chrome.outputs.chrome-path }}
         run: |
           test -f tests_blackbox/test_ui_blackbox.py
           PYTHONDONTWRITEBYTECODE=1 CHROMIUM_NO_SANDBOX=1 python3 -B tests_blackbox/run_blackbox.py
