@@ -10,8 +10,9 @@ use sea_orm::{
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::api::support::{create_audit_log, describe_resource};
-use crate::bound_ips::validate_bound_ips;
+use crate::api::support::{
+    create_audit_log, describe_resource, format_changed_fields, normalize_bound_ips,
+};
 use crate::entities::{api_key, endpoint, prelude::Endpoint};
 use crate::error::AppError;
 use crate::extract::{StrictJson, StrictPath};
@@ -171,10 +172,12 @@ pub async fn create_endpoint(
     }
     validate_groups(&payload.vault_groups)?;
     validate_group_access(&state.db, &caller, &payload.vault_groups).await?;
-    let bound_ips = payload.bound_ips.filter(|s| !s.trim().is_empty());
-    if let Some(raw) = &bound_ips {
-        validate_bound_ips(raw).map_err(AppError::InvalidInput)?;
-    }
+    let bound_ips = payload
+        .bound_ips
+        .as_deref()
+        .map(normalize_bound_ips)
+        .transpose()?
+        .flatten();
     let ttl_seconds = payload.ttl_seconds.unwrap_or(3600);
     if ttl_seconds <= 0 {
         return Err(AppError::InvalidInput(
@@ -226,18 +229,11 @@ pub async fn list_endpoints(
     State(state): State<AppState>,
     Extension(caller): Extension<api_key::Model>,
 ) -> Result<impl IntoResponse, AppError> {
-    let rows = if caller.is_master {
-        Endpoint::find()
-            .order_by_desc(endpoint::Column::CreatedAt)
-            .all(&state.db)
-            .await?
-    } else {
-        Endpoint::find()
-            .filter(endpoint::Column::OwnerKeyId.eq(caller.id))
-            .order_by_desc(endpoint::Column::CreatedAt)
-            .all(&state.db)
-            .await?
-    };
+    let mut query = Endpoint::find().order_by_desc(endpoint::Column::CreatedAt);
+    if !caller.is_master {
+        query = query.filter(endpoint::Column::OwnerKeyId.eq(caller.id));
+    }
+    let rows = query.all(&state.db).await?;
     Ok(Json(
         rows.into_iter()
             .map(EndpointResponse::from)
@@ -320,15 +316,7 @@ pub async fn update_endpoint(
         changed.push("max_age_seconds");
     }
     if let Some(bound_ips) = payload.bound_ips {
-        let trimmed = bound_ips.trim();
-        if !trimmed.is_empty() {
-            validate_bound_ips(trimmed).map_err(AppError::InvalidInput)?;
-        }
-        active.bound_ips = Set(if trimmed.is_empty() {
-            None
-        } else {
-            Some(trimmed.to_owned())
-        });
+        active.bound_ips = Set(normalize_bound_ips(&bound_ips)?);
         changed.push("bound_ips");
     }
     if let Some(v) = payload.filter_rfc1918 {
@@ -356,14 +344,7 @@ pub async fn update_endpoint(
         client_ip.0,
         "ENDPOINT_UPDATE",
         Some(describe_resource("endpoint", updated.id, &updated.name)),
-        Some(format!(
-            "changed: {}",
-            if changed.is_empty() {
-                "(none)".to_owned()
-            } else {
-                changed.join(", ")
-            }
-        )),
+        Some(format!("changed: {}", format_changed_fields(&changed))),
     )
     .await?;
 

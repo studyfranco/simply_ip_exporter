@@ -68,46 +68,39 @@ impl IpCache {
     /// Replaces the entire record set for an endpoint (a full 24h sync), dropping orphans that no
     /// longer appear in Vault's response.
     pub async fn apply_full(&self, endpoint_id: Uuid, records: &[VaultRecord]) {
-        let mut guard = self.inner.write().await;
-        let entry = guard.entry(endpoint_id).or_default();
-        entry.records.clear();
-        let mut max_last_seen = entry.last_synced_at;
-        for record in records {
-            if record.is_deleted {
-                continue;
-            }
-            let Some(network) = parse_target_address(&record.target_address) else {
-                continue;
-            };
-            max_last_seen =
-                Some(max_last_seen.map_or(record.last_seen_at, |m| m.max(record.last_seen_at)));
-            entry.records.insert(
-                record.target_address.clone(),
-                CachedRecord {
-                    network,
-                    last_seen_at: record.last_seen_at,
-                },
-            );
-        }
-        entry.last_synced_at = max_last_seen;
-        entry.last_full_sync_at = Some(tokio::time::Instant::now());
+        self.apply_records(endpoint_id, records, true).await;
     }
 
     /// Merges a differential batch: upserts live records, removes soft-deleted ones.
     pub async fn apply_diff(&self, endpoint_id: Uuid, records: &[VaultRecord]) {
+        self.apply_records(endpoint_id, records, false).await;
+    }
+
+    async fn apply_records(&self, endpoint_id: Uuid, records: &[VaultRecord], full: bool) {
         let mut guard = self.inner.write().await;
         let entry = guard.entry(endpoint_id).or_default();
+        if full {
+            entry.records.clear();
+        }
         let mut max_last_seen = entry.last_synced_at;
         for record in records {
-            max_last_seen =
-                Some(max_last_seen.map_or(record.last_seen_at, |m| m.max(record.last_seen_at)));
+            if !full {
+                max_last_seen =
+                    Some(max_last_seen.map_or(record.last_seen_at, |m| m.max(record.last_seen_at)));
+            }
             if record.is_deleted {
-                entry.records.remove(&record.target_address);
+                if !full {
+                    entry.records.remove(&record.target_address);
+                }
                 continue;
             }
             let Some(network) = parse_target_address(&record.target_address) else {
                 continue;
             };
+            if full {
+                max_last_seen =
+                    Some(max_last_seen.map_or(record.last_seen_at, |m| m.max(record.last_seen_at)));
+            }
             entry.records.insert(
                 record.target_address.clone(),
                 CachedRecord {
@@ -117,6 +110,9 @@ impl IpCache {
             );
         }
         entry.last_synced_at = max_last_seen;
+        if full {
+            entry.last_full_sync_at = Some(tokio::time::Instant::now());
+        }
     }
 
     /// The networks currently cached for an endpoint, unaggregated and unfiltered.

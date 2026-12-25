@@ -22,7 +22,8 @@ two services reads the same document twice.
 - [9. Endpoints](#9-endpoints)
 - [10. Vault group access](#10-vault-group-access)
 - [11. Audit log](#11-audit-log)
-- [12. Static dashboard](#12-static-dashboard)
+- [12. System settings](#12-system-settings)
+- [13. Static dashboard](#13-static-dashboard)
 
 ---
 
@@ -53,11 +54,12 @@ gate; §2 covers what every `/api/*` route additionally requires.
 | `POST` | `/api/keys/{id}/groups` | signed + Master | [§10](#10-vault-group-access) |
 | `DELETE` | `/api/keys/{id}/groups/{permission_id}` | signed + Master | [§10](#10-vault-group-access) |
 | `GET` | `/api/audit-logs` | signed + Master | [§11](#11-audit-log) |
-| `GET` | *(any unmatched path)* | none | [§12](#12-static-dashboard) |
+| `GET` | `/api/settings` | signed + Master | [§12](#12-system-settings) |
+| `GET` | *(any unmatched path)* | none | [§13](#13-static-dashboard) |
 
 **There are no path aliases.** Unlike `simply_ip_vault` (which serves `/api/groups` and
 `/api/ip_groups` as synonyms), every route here is registered exactly once. A path not in this
-table falls through to the static file service (§12), so a typo'd API path returns the dashboard's
+table falls through to the static file service (§13), so a typo'd API path returns the dashboard's
 `404` from `ServeDir`, **not** this service's JSON error envelope.
 
 ---
@@ -660,7 +662,30 @@ joins the same transaction.
 
 ---
 
-## 12. Static dashboard
+## 12. System settings
+
+### `GET /api/settings`
+
+**Master-only** (`403` `System settings are visible to the Master key only`). Reports effective
+runtime configuration and database entity counts for the dashboard's System Settings tab.
+
+**Response `200`** (`SettingsResponse`)
+
+```json
+{
+  "trusted_proxies": ["127.0.0.1/32"],
+  "encryption_enabled": true,
+  "vault_base_url": "https://vault.example.internal",
+  "signature_max_age_seconds": 300,
+  "endpoint_count": 3,
+  "api_key_count": 2,
+  "audit_log_count": 42
+}
+```
+
+---
+
+## 13. Static dashboard
 
 **`GET /`** and every unmatched path are served by `ServeDir::new("static")` — the bundled
 single-page dashboard (`index.html`, `app.js`, `style.css`). Unauthenticated at the HTTP layer: the

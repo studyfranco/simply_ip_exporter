@@ -3,7 +3,6 @@
 
 use axum::{body::Body, extract::State, http::Request, middleware::Next, response::Response};
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
-use sha2::{Digest, Sha256};
 
 use crate::bound_ips;
 use crate::config::resolve_client_ip;
@@ -183,9 +182,7 @@ pub async fn auth_middleware(
         })?
         .to_owned();
 
-    let mut hasher = Sha256::new();
-    hasher.update(presented_key.as_bytes());
-    let key_hash = hex::encode(hasher.finalize());
+    let key_hash = crate::api::support::hash_key(presented_key);
 
     let mut key_record = ApiKey::find()
         .filter(crate::entities::api_key::Column::KeyHash.eq(key_hash))

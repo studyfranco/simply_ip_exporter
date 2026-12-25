@@ -152,54 +152,42 @@ async fn sync_endpoint(
         .full_sync_due(ep.id, FULL_SYNC_INTERVAL)
         .await;
 
-    if full_due {
-        match client.fetch_ips(&ep.vault_groups, None).await {
-            Ok(records) => {
-                let Some(latest_ep) = confirm_sync_still_valid(state, &ep).await else {
-                    return;
-                };
-                let id = latest_ep.id;
-                state.ip_cache.apply_full(id, &map_records(records)).await;
-                mark_synced(state, latest_ep).await;
-                tracing::info!(endpoint = %id, "Full sync completed");
+    if !full_due {
+        let due = match ep.last_synced_at {
+            None => true,
+            Some(last) => {
+                crate::timestamps::now_utc() - last
+                    >= time::Duration::seconds(i64::from(ep.ttl_seconds.max(1)))
             }
-            Err(e) => {
-                tracing::warn!(
-                    endpoint = %ep.id,
-                    "Full sync against simply_ip_vault failed: {e}. Continuing to serve the \
-                     existing in-memory cache."
-                );
-            }
+        };
+        if !due {
+            return;
         }
-        return;
     }
 
-    let due = match ep.last_synced_at {
-        None => true,
-        Some(last) => {
-            crate::timestamps::now_utc() - last
-                >= time::Duration::seconds(i64::from(ep.ttl_seconds.max(1)))
-        }
-    };
-    if !due {
-        return;
-    }
-
-    match client.fetch_ips(&ep.vault_groups, ep.last_synced_at).await {
+    let since = if full_due { None } else { ep.last_synced_at };
+    match client.fetch_ips(&ep.vault_groups, since).await {
         Ok(records) => {
             let Some(latest_ep) = confirm_sync_still_valid(state, &ep).await else {
                 return;
             };
-            state
-                .ip_cache
-                .apply_diff(latest_ep.id, &map_records(records))
-                .await;
+            let id = latest_ep.id;
+            let mapped = map_records(records);
+            if full_due {
+                state.ip_cache.apply_full(id, &mapped).await;
+            } else {
+                state.ip_cache.apply_diff(id, &mapped).await;
+            }
             mark_synced(state, latest_ep).await;
+            if full_due {
+                tracing::info!(endpoint = %id, "Full sync completed");
+            }
         }
         Err(e) => {
+            let kind = if full_due { "Full" } else { "Differential" };
             tracing::warn!(
                 endpoint = %ep.id,
-                "Differential sync against simply_ip_vault failed: {e}. Continuing to serve the \
+                "{kind} sync against simply_ip_vault failed: {e}. Continuing to serve the \
                  existing in-memory cache."
             );
         }

@@ -5,6 +5,8 @@ use sea_orm::{ActiveModelTrait, ActiveValue::Set, ConnectionTrait};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
+use crate::bound_ips::validate_bound_ips;
+use crate::crypto::SecretCipher;
 use crate::entities::{api_key, audit_log};
 use crate::error::AppError;
 
@@ -28,6 +30,39 @@ pub fn hash_key(key: &str) -> String {
 #[must_use]
 pub fn describe_resource(kind: &str, id: Uuid, name: &str) -> String {
     format!("{kind}:{id} ({name})")
+}
+
+/// Seals a plaintext HMAC signing secret using the configured [`SecretCipher`], mapping internal
+/// cipher failures to [`AppError::Internal`].
+pub(crate) fn seal_signing_secret(
+    cipher: &SecretCipher,
+    signing_secret: &str,
+) -> Result<String, AppError> {
+    cipher.seal(signing_secret).map_err(|e| {
+        tracing::error!("Failed to seal signing secret: {e}");
+        AppError::Internal
+    })
+}
+
+/// Trims and validates an optional `bound_ips` input string, normalizing whitespace-only values to
+/// `None`.
+pub(crate) fn normalize_bound_ips(raw: &str) -> Result<Option<String>, AppError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    validate_bound_ips(trimmed).map_err(AppError::InvalidInput)?;
+    Ok(Some(trimmed.to_owned()))
+}
+
+/// Formats a list of changed field names for audit log details.
+#[must_use]
+pub(crate) fn format_changed_fields(changed: &[&str]) -> String {
+    if changed.is_empty() {
+        "(none)".to_owned()
+    } else {
+        changed.join(", ")
+    }
 }
 
 /// Writes one audit trail entry. `key` and `client_ip` denormalize the acting key's name/prefix

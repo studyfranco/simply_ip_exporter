@@ -24,6 +24,26 @@ use crate::middleware::ClientIp;
 use crate::state::AppState;
 use crate::vault_client::VaultGroup as VaultClientGroup;
 
+async fn fetch_vault_groups(
+    state: &AppState,
+    context: &str,
+) -> Result<Vec<VaultClientGroup>, AppError> {
+    let client = state
+        .vault_client
+        .as_ref()
+        .ok_or(AppError::VaultNotConfigured)?;
+    match client.list_groups().await {
+        Ok(groups) => Ok(groups),
+        Err(crate::vault_client::VaultError::Status(s)) if s == reqwest::StatusCode::FORBIDDEN => {
+            Ok(Vec::new())
+        }
+        Err(e) => {
+            tracing::warn!("Could not list Vault groups{context}: {e}");
+            Err(AppError::VaultUnreachable)
+        }
+    }
+}
+
 /// `GET /api/vault-groups` — Master-only: lists every group Vault currently has (Vault-side
 /// restricted to what this crate's own configured Vault key can read), for the "grant a local key
 /// read access to a group" UI to pick from.
@@ -35,21 +55,7 @@ pub async fn list_vault_groups(
     Extension(caller): Extension<api_key::Model>,
 ) -> Result<impl IntoResponse, AppError> {
     require_master(&caller)?;
-
-    let client = state
-        .vault_client
-        .as_ref()
-        .ok_or(AppError::VaultNotConfigured)?;
-    let groups = match client.list_groups().await {
-        Ok(groups) => groups,
-        Err(crate::vault_client::VaultError::Status(s)) if s == reqwest::StatusCode::FORBIDDEN => {
-            Vec::new()
-        }
-        Err(e) => {
-            tracing::warn!("Could not list Vault groups: {e}");
-            return Err(AppError::VaultUnreachable);
-        }
-    };
+    let groups = fetch_vault_groups(&state, "").await?;
 
     Ok(Json(
         groups
@@ -157,20 +163,7 @@ pub async fn grant_key_group(
         .await?
         .ok_or(AppError::NotFound)?;
 
-    let client = state
-        .vault_client
-        .as_ref()
-        .ok_or(AppError::VaultNotConfigured)?;
-    let groups = match client.list_groups().await {
-        Ok(groups) => groups,
-        Err(crate::vault_client::VaultError::Status(s)) if s == reqwest::StatusCode::FORBIDDEN => {
-            Vec::new()
-        }
-        Err(e) => {
-            tracing::warn!("Could not list Vault groups while granting access: {e}");
-            return Err(AppError::VaultUnreachable);
-        }
-    };
+    let groups = fetch_vault_groups(&state, " while granting access").await?;
     let group = groups
         .into_iter()
         .find(|g| g.id == payload.vault_group_id)

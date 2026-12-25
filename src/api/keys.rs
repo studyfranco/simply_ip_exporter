@@ -11,8 +11,10 @@ use serde_json::json;
 use uuid::Uuid;
 
 use crate::api::guards::{guard_master_delete_or_rotate, guard_master_update, require_master};
-use crate::api::support::{create_audit_log, describe_resource, generate_random_key, hash_key};
-use crate::bound_ips::validate_bound_ips;
+use crate::api::support::{
+    create_audit_log, describe_resource, format_changed_fields, generate_random_key, hash_key,
+    normalize_bound_ips, seal_signing_secret,
+};
 use crate::crypto::generate_signing_secret;
 use crate::entities::{api_key, endpoint, prelude::ApiKey, prelude::Endpoint};
 use crate::error::AppError;
@@ -96,10 +98,12 @@ pub async fn create_api_key(
     if payload.name.trim().is_empty() {
         return Err(AppError::InvalidInput("name must not be empty".to_owned()));
     }
-    let bound_ips = payload.bound_ips.filter(|s| !s.trim().is_empty());
-    if let Some(raw) = &bound_ips {
-        validate_bound_ips(raw).map_err(AppError::InvalidInput)?;
-    }
+    let bound_ips = payload
+        .bound_ips
+        .as_deref()
+        .map(normalize_bound_ips)
+        .transpose()?
+        .flatten();
 
     let plaintext_key = generate_random_key();
     let signing_secret = generate_signing_secret();
@@ -111,10 +115,7 @@ pub async fn create_api_key(
         name: Set(payload.name),
         prefix: Set(plaintext_key.chars().take(8).collect()),
         key_hash: Set(hash_key(&plaintext_key)),
-        signing_secret: Set(Some(state.cipher.seal(&signing_secret).map_err(|e| {
-            tracing::error!("Failed to seal signing secret: {e}");
-            AppError::Internal
-        })?)),
+        signing_secret: Set(Some(seal_signing_secret(&state.cipher, &signing_secret)?)),
         bound_ips: Set(bound_ips),
         is_master: Set(false),
         can_manage_keys: Set(payload.can_manage_keys),
@@ -204,15 +205,7 @@ pub async fn update_api_key(
         changed.push("name");
     }
     if let Some(bound_ips) = payload.bound_ips {
-        let trimmed = bound_ips.trim();
-        if !trimmed.is_empty() {
-            validate_bound_ips(trimmed).map_err(AppError::InvalidInput)?;
-        }
-        active.bound_ips = Set(if trimmed.is_empty() {
-            None
-        } else {
-            Some(trimmed.to_owned())
-        });
+        active.bound_ips = Set(normalize_bound_ips(&bound_ips)?);
         changed.push("bound_ips");
     }
     if let Some(can_manage_keys) = payload.can_manage_keys {
@@ -229,14 +222,7 @@ pub async fn update_api_key(
         client_ip.0,
         "KEY_UPDATE",
         Some(describe_resource("api_key", updated.id, &updated.name)),
-        Some(format!(
-            "changed: {}",
-            if changed.is_empty() {
-                "(none)".to_owned()
-            } else {
-                changed.join(", ")
-            }
-        )),
+        Some(format!("changed: {}", format_changed_fields(&changed))),
     )
     .await?;
 
@@ -400,10 +386,7 @@ pub async fn rotate_api_key(
     let mut active: api_key::ActiveModel = existing.into();
     active.key_hash = Set(hash_key(&plaintext_key));
     active.prefix = Set(plaintext_key.chars().take(8).collect());
-    active.signing_secret = Set(Some(state.cipher.seal(&signing_secret).map_err(|e| {
-        tracing::error!("Failed to seal signing secret: {e}");
-        AppError::Internal
-    })?));
+    active.signing_secret = Set(Some(seal_signing_secret(&state.cipher, &signing_secret)?));
     active.updated_at = Set(crate::timestamps::now_utc());
     let updated = active.update(&state.db).await?;
 
@@ -474,10 +457,7 @@ pub async fn rotate_signing_secret(
     // Only `signing_secret` (and the bookkeeping `updated_at`) is touched: `key_hash`, `prefix`,
     // `name`, `bound_ips`, and `can_manage_keys` are left untouched by construction.
     let mut active: api_key::ActiveModel = existing.into();
-    active.signing_secret = Set(Some(state.cipher.seal(&signing_secret).map_err(|e| {
-        tracing::error!("Failed to seal signing secret: {e}");
-        AppError::Internal
-    })?));
+    active.signing_secret = Set(Some(seal_signing_secret(&state.cipher, &signing_secret)?));
     active.updated_at = Set(crate::timestamps::now_utc());
     let updated = active.update(&state.db).await?;
 
