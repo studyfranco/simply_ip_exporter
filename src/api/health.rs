@@ -2,9 +2,11 @@
 //! orchestrators and load balancers, none of which can compute an HMAC over a rolling timestamp.
 
 use axum::{Json, extract::State, http::StatusCode, response::IntoResponse};
-use sea_orm::{EntityTrait, PaginatorTrait};
+use sea_orm::{EntityTrait, QuerySelect};
 use serde_json::json;
+use uuid::Uuid;
 
+use crate::entities::api_key;
 use crate::entities::prelude::ApiKey;
 use crate::state::AppState;
 
@@ -17,10 +19,18 @@ pub async fn health_check() -> impl IntoResponse {
 /// identity is pinned; `503` otherwise.
 ///
 /// The database check is an ordinary `SeaORM` query (`AGENT.MD` forbids raw SQL outside `src/db.rs`
-/// and migrations) — `count()` against `api_keys` rather than a raw `SELECT 1`, which proves the
-/// connection and the schema are both usable without depending on the table holding any rows.
+/// and migrations) — a bounded `limit(1)` key probe against `api_keys` rather than a full-table
+/// `count()` or raw `SELECT 1`, which proves the connection and the schema are both usable without
+/// depending on the table holding any rows.
 pub async fn readiness_check(State(state): State<AppState>) -> impl IntoResponse {
-    let db_ok = ApiKey::find().count(&state.db).await.is_ok();
+    let db_ok = ApiKey::find()
+        .select_only()
+        .column(api_key::Column::Id)
+        .limit(1)
+        .into_tuple::<Uuid>()
+        .one(&state.db)
+        .await
+        .is_ok();
     let master_pinned = state.master_pin.get().is_some();
 
     if db_ok && master_pinned {

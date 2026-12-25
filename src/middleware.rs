@@ -28,9 +28,11 @@ img-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri
 frame-ancestors 'none'";
 
 /// Adds defense-in-depth HTTP security response headers (`Content-Security-Policy`,
-/// `X-Content-Type-Options`, `Referrer-Policy`, `X-Frame-Options`) to every response if not
-/// already set by an inner handler.
+/// `X-Content-Type-Options`, `Referrer-Policy`, `X-Frame-Options`, and `Cache-Control: no-store`
+/// for `/api/*` responses) to every response if not already set by an inner handler.
 pub async fn security_headers_middleware(req: Request<Body>, next: Next) -> Response {
+    let path = req.uri().path();
+    let is_api_path = path == "/api" || path.starts_with("/api/");
     let mut response = next.run(req).await;
     let headers = response.headers_mut();
     headers
@@ -47,6 +49,11 @@ pub async fn security_headers_middleware(req: Request<Body>, next: Next) -> Resp
     headers
         .entry(axum::http::header::X_FRAME_OPTIONS)
         .or_insert(axum::http::HeaderValue::from_static("DENY"));
+    if is_api_path {
+        headers
+            .entry(axum::http::header::CACHE_CONTROL)
+            .or_insert(axum::http::HeaderValue::from_static("no-store"));
+    }
     response
 }
 
@@ -159,6 +166,8 @@ pub async fn auth_middleware(
     let presented_key = headers
         .get(API_KEY_HEADER)
         .and_then(|h| h.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
         .ok_or_else(|| {
             AppError::Unauthorized(format!(
                 "Missing credentials: provide an {API_KEY_HEADER} header"
@@ -277,5 +286,47 @@ mod tests {
         assert!(validate_timestamp(&i64::MIN.to_string(), 300).is_err());
         assert!(validate_timestamp(&i64::MAX.to_string(), 300).is_err());
         assert!(validate_timestamp(&(now + 1).to_string(), -1).is_err());
+    }
+
+    #[tokio::test]
+    async fn api_responses_receive_cache_control_no_store() {
+        use axum::{Router, http::StatusCode, middleware, routing::get};
+        use tower::ServiceExt;
+
+        let app = Router::new()
+            .route("/api/ping", get(|| async { StatusCode::OK }))
+            .route("/health", get(|| async { StatusCode::OK }))
+            .layer(middleware::from_fn(security_headers_middleware));
+
+        let api_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/ping")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            api_res.headers().get(axum::http::header::CACHE_CONTROL),
+            Some(&axum::http::HeaderValue::from_static("no-store"))
+        );
+
+        let health_res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/health")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert!(
+            health_res
+                .headers()
+                .get(axum::http::header::CACHE_CONTROL)
+                .is_none()
+        );
     }
 }

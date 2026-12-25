@@ -508,6 +508,8 @@ pub enum SecretSource {
     FileEnvVar,
     /// Mounted secret entry under `/run/secrets/<var_lowercase>`.
     DefaultSecretFile,
+    /// Direct `<VAR>` environment variable.
+    EnvVar,
 }
 
 impl std::fmt::Display for SecretSource {
@@ -515,6 +517,7 @@ impl std::fmt::Display for SecretSource {
         match self {
             Self::FileEnvVar => f.write_str("configured *_FILE path"),
             Self::DefaultSecretFile => f.write_str("mounted /run/secrets entry"),
+            Self::EnvVar => f.write_str("environment variable"),
         }
     }
 }
@@ -701,21 +704,38 @@ fn resolve_secret_from_sources(
         .map(str::to_owned))
 }
 
+fn decode_env_secret(
+    var_name: &str,
+    raw: Option<std::ffi::OsString>,
+) -> Result<Option<String>, SecretLoadError> {
+    raw.map(|value| {
+        value
+            .into_string()
+            .map_err(|_| SecretLoadError::InvalidUtf8 {
+                var_name: var_name.to_owned(),
+                source_kind: SecretSource::EnvVar,
+            })
+    })
+    .transpose()
+}
+
 /// Reads a secret from `<VAR>_FILE`, `/run/secrets/<var_lowercase>`, or `<VAR>`.
 ///
-/// Fails closed whenever `<VAR>_FILE` is set or opening `/run/secrets/<var_lowercase>` yields any
-/// error other than [`std::io::ErrorKind::NotFound`]. On Unix, secret files are opened directly
-/// with `O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC` (no separate metadata pre-check, rejecting symlinks
-/// and non-blocking on FIFOs). Contents must come from a regular file, be strict UTF-8, bounded to
-/// 64 KiB, and non-empty after trimming. Error messages never echo the raw filesystem path.
+/// Fails closed whenever `<VAR>_FILE` is set, opening `/run/secrets/<var_lowercase>` yields any
+/// error other than [`std::io::ErrorKind::NotFound`], or `<VAR>` contains invalid UTF-8. On Unix,
+/// secret files are opened directly with `O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC` (no separate
+/// metadata pre-check, rejecting symlinks and non-blocking on FIFOs). Contents must come from a
+/// regular file, be strict UTF-8, bounded to 64 KiB, and non-empty after trimming. Error messages
+/// never echo the raw filesystem path.
 ///
 /// # Errors
 /// Returns [`SecretLoadError`] if a configured `<VAR>_FILE` or mounted `/run/secrets/` entry is
-/// missing, empty, unreadable, a symlink, non-regular, larger than 64 KiB, or invalid UTF-8.
+/// missing, empty, unreadable, a symlink, non-regular, larger than 64 KiB, or invalid UTF-8, or if
+/// `<VAR>` itself is not valid UTF-8.
 pub fn get_secret_or_env(var_name: &str) -> Result<Option<String>, SecretLoadError> {
     let file_env = std::env::var_os(format!("{var_name}_FILE"));
     let default_path = PathBuf::from(format!("/run/secrets/{}", var_name.to_ascii_lowercase()));
-    let direct_env = std::env::var(var_name).ok();
+    let direct_env = decode_env_secret(var_name, std::env::var_os(var_name))?;
     resolve_secret_from_sources(
         var_name,
         file_env.as_deref(),
@@ -1276,6 +1296,22 @@ mod tests {
         assert!(
             !rendered.contains("symlink_secret_marker"),
             "error must not echo raw path: {rendered}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn direct_env_invalid_utf8_fails_closed() {
+        use std::os::unix::ffi::OsStrExt;
+
+        let raw = std::ffi::OsStr::from_bytes(&[0xff, 0xfe, 0xfd]).to_os_string();
+        let err = decode_env_secret("TEST_SECRET", Some(raw)).unwrap_err();
+        assert_eq!(
+            err,
+            SecretLoadError::InvalidUtf8 {
+                var_name: "TEST_SECRET".to_owned(),
+                source_kind: SecretSource::EnvVar,
+            }
         );
     }
 }

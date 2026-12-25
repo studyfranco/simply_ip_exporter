@@ -82,6 +82,42 @@ pub enum AppError {
     VaultUnreachable,
 }
 
+fn is_transient_lock_error(err: &sea_orm::DbErr) -> bool {
+    use sea_orm::{
+        DbErr, RuntimeErr, SqlxError, SqlxMySqlError, SqlxPostgresError, SqlxSqliteError,
+    };
+
+    if matches!(err, DbErr::ConnectionAcquire(_)) {
+        return true;
+    }
+    let (DbErr::Conn(runtime) | DbErr::Exec(runtime) | DbErr::Query(runtime)) = err else {
+        return false;
+    };
+    let RuntimeErr::SqlxError(err) = runtime else {
+        return false;
+    };
+    match err.as_ref() {
+        SqlxError::PoolTimedOut | SqlxError::PoolClosed => true,
+        SqlxError::Database(database) => {
+            if let Some(mysql) = database.try_downcast_ref::<SqlxMySqlError>() {
+                return is_mysql_contention(mysql.number());
+            }
+            if let Some(postgres) = database.try_downcast_ref::<SqlxPostgresError>() {
+                return matches!(postgres.code(), "55P03" | "40001" | "40P01");
+            }
+            database.try_downcast_ref::<SqlxSqliteError>().is_some()
+                && database.code().is_some_and(|code| {
+                    code.parse::<u32>().is_ok_and(|n| matches!(n & 0xff, 5 | 6))
+                })
+        }
+        _ => false,
+    }
+}
+
+fn is_mysql_contention(number: u16) -> bool {
+    matches!(number, 1205 | 1213 | 3572)
+}
+
 impl IntoResponse for AppError {
     fn into_response(self) -> Response {
         // Handled ahead of the flat match: it's the one variant whose body is not just
@@ -91,8 +127,10 @@ impl IntoResponse for AppError {
         if let AppError::ConflictWithDetails { message, details } = self {
             let mut body = json!({ "error": message });
             if let (Some(object), Some(extra)) = (body.as_object_mut(), details.as_object()) {
-                for (k, v) in extra {
-                    object.insert(k.clone(), v.clone());
+                for (key, value) in extra {
+                    if key != "error" {
+                        object.insert(key.clone(), value.clone());
+                    }
                 }
             }
             return (StatusCode::CONFLICT, Json(body)).into_response();
@@ -100,12 +138,7 @@ impl IntoResponse for AppError {
 
         let (status, error_message) = match self {
             AppError::DbError(err) => {
-                let msg = err.to_string().to_ascii_lowercase();
-                if msg.contains("database is locked")
-                    || msg.contains("database is busy")
-                    || msg.contains("sqlite_busy")
-                    || msg.contains("pool timed out")
-                {
+                if is_transient_lock_error(&err) {
                     tracing::warn!("Transient database contention: {}", err);
                     (
                         StatusCode::SERVICE_UNAVAILABLE,
@@ -143,5 +176,61 @@ impl IntoResponse for AppError {
         };
 
         (status, Json(json!({ "error": error_message }))).into_response()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AppError, is_mysql_contention};
+    use axum::{body::to_bytes, http::StatusCode, response::IntoResponse};
+    use sea_orm::{ConnAcquireErr, DbErr, RuntimeErr, SqlxError};
+    use serde_json::{Value, json};
+    use std::sync::Arc;
+
+    #[test]
+    fn only_typed_contention_errors_return_service_unavailable() {
+        for err in [
+            DbErr::ConnectionAcquire(ConnAcquireErr::Timeout),
+            DbErr::Query(RuntimeErr::SqlxError(Arc::new(SqlxError::PoolTimedOut))),
+            DbErr::Exec(RuntimeErr::SqlxError(Arc::new(SqlxError::PoolClosed))),
+        ] {
+            assert_eq!(
+                AppError::DbError(err).into_response().status(),
+                StatusCode::SERVICE_UNAVAILABLE
+            );
+        }
+        let unrelated = DbErr::Custom("database is locked".to_owned());
+        assert_eq!(
+            AppError::DbError(unrelated).into_response().status(),
+            StatusCode::INTERNAL_SERVER_ERROR
+        );
+    }
+
+    #[test]
+    fn mysql_uses_native_contention_numbers() {
+        for code in [1205, 1213, 3572] {
+            assert!(is_mysql_contention(code));
+        }
+        for code in [5, 261, 1062, 1452] {
+            assert!(!is_mysql_contention(code));
+        }
+    }
+
+    #[tokio::test]
+    async fn conflict_with_details_preserves_error_field() {
+        let response = AppError::ConflictWithDetails {
+            message: "Key still owns endpoints".to_owned(),
+            details: json!({
+                "error": "shadowed",
+                "endpoints": ["ep-1"],
+            }),
+        }
+        .into_response();
+
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+        let bytes = to_bytes(response.into_body(), 4096).await.unwrap();
+        let body: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body["error"], "Key still owns endpoints");
+        assert_eq!(body["endpoints"], json!(["ep-1"]));
     }
 }
