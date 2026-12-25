@@ -13,10 +13,15 @@ on:
   pull_request:
     branches: [ "master" ]
 
+permissions:
+  contents: read
+
 env:
-  # Use docker.io for Docker Hub if empty
-  REGISTRY: ghcr.io
-  # github.repository as <account>/<repo>
+  # Override via repository variable REGISTRY_HOST when publishing to an alternate registry.
+  # Alternate registries MUST also configure secrets.REGISTRY_TOKEN; GITHUB_TOKEN is only ever
+  # sent to ghcr.io.
+  REGISTRY: ${{ vars.REGISTRY_HOST || 'ghcr.io' }}
+  # github.repository as <account>/<repo> (lowercased and validated per job before OCI use)
   IMAGE_NAME: ${{ github.repository }}
 
 
@@ -26,26 +31,60 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          components: rustfmt, clippy
 
       - name: Install cargo-audit
         run: which cargo-audit || cargo install cargo-audit --locked
 
-      - name: Cargo update check
-        run: cargo update
+      - name: Run full Rust pre-push gate
+        run: ./scripts/pre_push.sh
 
-      - name: Security audit
-        run: cargo audit --deny warnings
+  build-pr:
+    name: Build Docker image PR (${{ matrix.platform.pair }})
+    needs: test
+    if: github.event_name == 'pull_request'
+    runs-on: ${{ matrix.platform.os }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        platform:
+          - arch: linux/amd64
+            os: ubuntu-latest
+            pair: linux-amd64
+          - arch: linux/arm64
+            os: ubuntu-24.04-arm
+            pair: linux-arm64
 
-      - name: Run workspace tests
-        run: cargo test --workspace --verbose
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+
+      - name: Build Docker image (PR, no push)
+        uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25 # v5.4.0
+        with:
+          context: .
+          platforms: ${{ matrix.platform.arch }}
+          push: false
+          cache-from: type=gha,scope=${{ matrix.platform.pair }}
 
   build:
     name: Build Docker image (${{ matrix.platform.pair }})
     needs: test
+    if: github.event_name != 'pull_request'
     runs-on: ${{ matrix.platform.os }}
     strategy:
       fail-fast: false
@@ -63,57 +102,93 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Validate target registry and image name
+        id: target
+        env:
+          RAW_REGISTRY: ${{ env.REGISTRY }}
+          REPO: ${{ env.IMAGE_NAME }}
+        run: |
+          REGISTRY_VAL="${RAW_REGISTRY}"
+          if [[ ! "${REGISTRY_VAL}" =~ ^[a-zA-Z0-9]([a-zA-Z0-9.-]*[a-zA-Z0-9])?(:[0-9]{1,5})?$ ]]; then
+            echo "ERROR: Invalid REGISTRY_HOST value." >&2
+            exit 1
+          fi
+          IMAGE_VAL="$(printf '%s' "${REPO}" | tr '[:upper:]' '[:lower:]')"
+          if [[ ! "${IMAGE_VAL}" =~ ^[a-z0-9._-]+(/[a-z0-9._-]+)+$ ]]; then
+            echo "ERROR: Invalid IMAGE_NAME value." >&2
+            exit 1
+          fi
+          IS_GHCR="false"
+          if [ "${REGISTRY_VAL}" = "ghcr.io" ]; then
+            IS_GHCR="true"
+          fi
+          {
+            printf 'registry=%s\n' "${REGISTRY_VAL}"
+            printf 'image=%s\n' "${IMAGE_VAL}"
+            printf 'is_ghcr=%s\n' "${IS_GHCR}"
+          } >> "${GITHUB_OUTPUT}"
 
       # Set up BuildKit Docker container builder to be able to build
       # multi-platform images and export cache
       # https://github.com/docker/setup-buildx-action
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
 
-      # Login against a Docker registry except on PR
-      # https://github.com/docker/login-action
-      - name: Log into registry ${{ env.REGISTRY }}
-        if: github.event_name != 'pull_request'
-        uses: docker/login-action@v3
+      # Login to ghcr.io with GITHUB_TOKEN; never send GITHUB_TOKEN to alternate registries.
+      - name: Log into ghcr.io
+        if: steps.target.outputs.is_ghcr == 'true'
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
-          registry: ${{ env.REGISTRY }}
+          registry: ${{ steps.target.outputs.registry }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # Build Docker image on PR (push: false)
-      - name: Build Docker image (PR)
-        if: github.event_name == 'pull_request'
-        uses: docker/build-push-action@v5
+      - name: Require REGISTRY_TOKEN for alternate registry
+        if: steps.target.outputs.is_ghcr != 'true'
+        env:
+          REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
+        run: |
+          if [ -z "${REGISTRY_TOKEN}" ]; then
+            echo "ERROR: secrets.REGISTRY_TOKEN must be configured for non-ghcr.io REGISTRY_HOST." >&2
+            exit 1
+          fi
+
+      - name: Log into alternate registry
+        if: steps.target.outputs.is_ghcr != 'true'
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
-          context: .
-          platforms: ${{ matrix.platform.arch }}
-          push: false
-          cache-from: type=gha,scope=${{ matrix.platform.pair }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.platform.pair }}
+          registry: ${{ steps.target.outputs.registry }}
+          username: ${{ vars.REGISTRY_USER || github.actor }}
+          password: ${{ secrets.REGISTRY_TOKEN }}
 
       # Build and push by digest on non-PR
       - name: Build and push by digest
         id: build
-        if: github.event_name != 'pull_request'
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25 # v5.4.0
         with:
           context: .
           platforms: ${{ matrix.platform.arch }}
-          outputs: type=image,"name=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}",push-by-digest=true,name-canonical=true,push=true
+          outputs: type=image,"name=${{ steps.target.outputs.registry }}/${{ steps.target.outputs.image }}",push-by-digest=true,name-canonical=true,push=true
           cache-from: type=gha,scope=${{ matrix.platform.pair }}
           cache-to: type=gha,mode=max,scope=${{ matrix.platform.pair }}
 
       - name: Export digest
-        if: github.event_name != 'pull_request'
+        env:
+          BUILD_DIGEST: ${{ steps.build.outputs.digest }}
         run: |
+          if [[ ! "${BUILD_DIGEST}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "ERROR: Unexpected build digest format." >&2
+            exit 1
+          fi
           mkdir -p /tmp/digests
-          digest="${{ steps.build.outputs.digest }}"
-          touch "/tmp/digests/${digest#sha256:}"
+          touch "/tmp/digests/${BUILD_DIGEST#sha256:}"
 
       - name: Upload digest artifact
-        if: github.event_name != 'pull_request'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: digests-${{ matrix.platform.pair }}
           path: /tmp/digests/*
@@ -133,48 +208,113 @@ jobs:
       id-token: write
 
     steps:
+      - name: Validate target registry and image name
+        id: target
+        env:
+          RAW_REGISTRY: ${{ env.REGISTRY }}
+          REPO: ${{ env.IMAGE_NAME }}
+        run: |
+          REGISTRY_VAL="${RAW_REGISTRY}"
+          if [[ ! "${REGISTRY_VAL}" =~ ^[a-zA-Z0-9]([a-zA-Z0-9.-]*[a-zA-Z0-9])?(:[0-9]{1,5})?$ ]]; then
+            echo "ERROR: Invalid REGISTRY_HOST value." >&2
+            exit 1
+          fi
+          IMAGE_VAL="$(printf '%s' "${REPO}" | tr '[:upper:]' '[:lower:]')"
+          if [[ ! "${IMAGE_VAL}" =~ ^[a-z0-9._-]+(/[a-z0-9._-]+)+$ ]]; then
+            echo "ERROR: Invalid IMAGE_NAME value." >&2
+            exit 1
+          fi
+          IS_GHCR="false"
+          if [ "${REGISTRY_VAL}" = "ghcr.io" ]; then
+            IS_GHCR="true"
+          fi
+          {
+            printf 'registry=%s\n' "${REGISTRY_VAL}"
+            printf 'image=%s\n' "${IMAGE_VAL}"
+            printf 'is_ghcr=%s\n' "${IS_GHCR}"
+          } >> "${GITHUB_OUTPUT}"
+
       - name: Download digests
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: digests-*
           path: /tmp/digests
           merge-multiple: true
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
 
       # Extract metadata (tags, labels) for Docker
       # https://github.com/docker/metadata-action
       - name: Extract Docker metadata
         id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5.10.0
         with:
-          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          images: ${{ steps.target.outputs.registry }}/${{ steps.target.outputs.image }}
 
-      # Login against a Docker registry
-      # https://github.com/docker/login-action
-      - name: Log into registry ${{ env.REGISTRY }}
-        uses: docker/login-action@v3
+      # Login to ghcr.io with GITHUB_TOKEN; never send GITHUB_TOKEN to alternate registries.
+      - name: Log into ghcr.io
+        if: steps.target.outputs.is_ghcr == 'true'
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
-          registry: ${{ env.REGISTRY }}
+          registry: ${{ steps.target.outputs.registry }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Require REGISTRY_TOKEN for alternate registry
+        if: steps.target.outputs.is_ghcr != 'true'
+        env:
+          REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
+        run: |
+          if [ -z "${REGISTRY_TOKEN}" ]; then
+            echo "ERROR: secrets.REGISTRY_TOKEN must be configured for non-ghcr.io REGISTRY_HOST." >&2
+            exit 1
+          fi
+
+      - name: Log into alternate registry
+        if: steps.target.outputs.is_ghcr != 'true'
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ${{ steps.target.outputs.registry }}
+          username: ${{ vars.REGISTRY_USER || github.actor }}
+          password: ${{ secrets.REGISTRY_TOKEN }}
 
       - name: Create manifest list and push
         working-directory: /tmp/digests
         env:
           DOCKER_METADATA_OUTPUT_JSON: ${{ steps.meta.outputs.json }}
+          REGISTRY: ${{ steps.target.outputs.registry }}
+          IMAGE_NAME: ${{ steps.target.outputs.image }}
         run: |
-          docker buildx imagetools create $(jq -cr '.tags | map("-t " + .) | join(" ")' <<< "$DOCKER_METADATA_OUTPUT_JSON") $(printf '${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@sha256:%s ' *)
+          shopt -s nullglob
+          TAGS_RAW="$(jq -er '.tags[] | "-t", .' <<< "${DOCKER_METADATA_OUTPUT_JSON}")"
+          mapfile -t TAG_ARGS <<< "${TAGS_RAW}"
+          DIGEST_REFS=()
+          for digest_file in *; do
+            if [[ ! "${digest_file}" =~ ^[0-9a-f]{64}$ ]]; then
+              echo "ERROR: Unexpected digest artifact filename." >&2
+              exit 1
+            fi
+            DIGEST_REFS+=("${REGISTRY}/${IMAGE_NAME}@sha256:${digest_file}")
+          done
+          if [ "${#DIGEST_REFS[@]}" -eq 0 ] || [ "${#TAG_ARGS[@]}" -eq 0 ]; then
+            echo "ERROR: Missing digest refs or tags for manifest creation." >&2
+            exit 1
+          fi
+          docker buildx imagetools create "${TAG_ARGS[@]}" "${DIGEST_REFS[@]}"
 
       - name: Inspect image
+        env:
+          REGISTRY: ${{ steps.target.outputs.registry }}
+          IMAGE_NAME: ${{ steps.target.outputs.image }}
+          META_VERSION: ${{ steps.meta.outputs.version }}
         run: |
-          docker buildx imagetools inspect ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.meta.outputs.version }}
+          docker buildx imagetools inspect "${REGISTRY}/${IMAGE_NAME}:${META_VERSION}"
 
       # Install the cosign tool
       # https://github.com/sigstore/cosign-installer
       - name: Install cosign
-        uses: sigstore/cosign-installer@v3.5.0
+        uses: sigstore/cosign-installer@59acb6260d9c0ba8f4a2f9d9b48431a222b68e20 # v3.5.0
         with:
           cosign-release: 'v2.2.4'
 
@@ -185,6 +325,8 @@ jobs:
         env:
           TAGS: ${{ steps.meta.outputs.tags }}
         run: |
-          for tag in ${TAGS}; do
-            cosign sign --yes "${tag}"
-          done
+          while IFS= read -r tag; do
+            if [ -n "${tag}" ]; then
+              cosign sign --yes "${tag}"
+            fi
+          done <<< "${TAGS}"

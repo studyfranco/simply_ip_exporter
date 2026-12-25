@@ -1880,6 +1880,7 @@ fn cargo_audit_has_no_advisory_exceptions() {
         .map(|entry| format!(".githooks/{}", entry.unwrap().file_name().to_str().unwrap()));
     let paths = files(".github/workflows", &["yml", "yaml"], false)
         .into_iter()
+        .chain(files(".forgejo/workflows", &["yml", "yaml"], false))
         .chain(files("scripts", &["sh"], false))
         .chain(hooks)
         .chain([".cargo/audit.toml".to_owned()]);

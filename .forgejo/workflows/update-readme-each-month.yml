@@ -1,3 +1,6 @@
+permissions:
+  contents: read
+
 on:
   schedule:
     - cron: '0 1 15 * *'
@@ -6,10 +9,12 @@ on:
 jobs:
   update-last-update:
     runs-on: common
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout
-        uses: actions/checkout@main
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Set up git identity
         run: |
@@ -28,5 +33,7 @@ jobs:
         run: |
           TODAY=$(date -u +'%Y-%m-%d')
           git add README.md
-          git commit -m "chore: monthly Last Update set to $TODAY"
-          git push
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: monthly Last Update set to $TODAY"
+            git push
+          fi

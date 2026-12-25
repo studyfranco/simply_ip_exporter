@@ -23,6 +23,7 @@ cargo test | awk '
 '
 [ -f Cargo.lock ] || cargo generate-lockfile --quiet
 cargo audit --deny warnings
+! cargo tree -i chrono >/dev/null 2>&1
 bash -n scripts/test_e2e.sh
 bash -n scripts/verify_convergence.sh
 PYTHONDONTWRITEBYTECODE=1 python3 -B -m py_compile tests_blackbox/*.py

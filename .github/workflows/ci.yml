@@ -6,16 +6,21 @@ on:
   pull_request:
     branches: [ "master" ]
 
+permissions:
+  contents: read
+
 jobs:
   quality-and-traceability:
     name: Stage 1 & 2 - Format, Lint, Audit, Traceability
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           components: rustfmt, clippy
 
@@ -27,10 +32,11 @@ jobs:
           cargo fmt --all -- --check
           cargo clippy --all-targets -- -D warnings
 
-      - name: Dependency audit
+      - name: Dependency audit and banned-crate check
         run: |
           [ -f Cargo.lock ] || cargo generate-lockfile --quiet
           cargo audit --deny warnings
+          ! cargo tree -i chrono >/dev/null 2>&1
 
       - name: Black-box Python syntax and STDD REQ traceability check
         run: |
@@ -43,10 +49,12 @@ jobs:
     needs: quality-and-traceability
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           components: rustfmt, clippy
 
@@ -62,10 +70,12 @@ jobs:
     needs: unit-and-integration
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
       - name: Install headless Chromium
         run: |
@@ -80,6 +90,10 @@ jobs:
           test -f tests_blackbox/test_ui_blackbox.py
           PYTHONDONTWRITEBYTECODE=1 CHROMIUM_NO_SANDBOX=1 python3 -B tests_blackbox/run_blackbox.py
 
+      # Cross-repo prerequisite: live execution of `scripts/test_e2e.sh` builds and boots an
+      # untracked peer checkout at `example/simply_ip_vault`, which is not available in this
+      # standalone repository CI run. Only syntax verification runs here; run
+      # `./scripts/test_e2e.sh` locally when `example/simply_ip_vault` is checked out.
       - name: Verify cross-repo E2E harness syntax (requires external simply_ip_vault)
         run: |
           bash -n scripts/test_e2e.sh

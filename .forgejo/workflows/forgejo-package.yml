@@ -1,0 +1,152 @@
+name: Forgejo Package
+
+on:
+  push:
+    branches: [ "master" ]
+    tags: [ 'v*.*.*' ]
+  pull_request:
+    branches: [ "master" ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Pre-push verification & dependency audit
+    runs-on: common
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Install cargo-audit
+        run: which cargo-audit || cargo install cargo-audit --locked
+
+      - name: Run full Rust pre-push gate
+        run: ./scripts/pre_push.sh
+
+      - name: Enforce zero-ignore dependency audit and banned-crate check
+        run: |
+          [ -f Cargo.lock ] || cargo generate-lockfile --quiet
+          cargo audit --deny warnings
+          ! cargo tree -i chrono >/dev/null 2>&1
+
+  build-pr:
+    name: Build container image PR (no push)
+    needs: test
+    if: github.event_name == 'pull_request'
+    runs-on: common
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+
+      - name: Build container image (PR, no push)
+        uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25 # v5.4.0
+        with:
+          context: .
+          push: false
+
+  build-and-publish:
+    name: Build and publish container package
+    needs: test
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: common
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Resolve and validate target registry and image name
+        id: target
+        env:
+          REGISTRY_HOST: ${{ vars.REGISTRY_HOST }}
+          SERVER_URL: ${{ github.server_url }}
+          REPO: ${{ github.repository }}
+        run: |
+          SERVER_HOST="${SERVER_URL#https://}"
+          SERVER_HOST="${SERVER_HOST#http://}"
+          SERVER_HOST="${SERVER_HOST%%/*}"
+          CLEAN_HOST="${REGISTRY_HOST#https://}"
+          CLEAN_HOST="${CLEAN_HOST#http://}"
+          CLEAN_HOST="${CLEAN_HOST%%/*}"
+          REGISTRY="${CLEAN_HOST:-$SERVER_HOST}"
+          if [[ ! "${REGISTRY}" =~ ^[a-zA-Z0-9]([a-zA-Z0-9.-]*[a-zA-Z0-9])?(:[0-9]{1,5})?$ ]]; then
+            echo "ERROR: Invalid resolved registry host." >&2
+            exit 1
+          fi
+          IMAGE="$(printf '%s' "${REPO}" | tr '[:upper:]' '[:lower:]')"
+          if [[ ! "${IMAGE}" =~ ^[a-z0-9._-]+(/[a-z0-9._-]+)+$ ]]; then
+            echo "ERROR: Invalid repository image name." >&2
+            exit 1
+          fi
+          IS_SAME_HOST="false"
+          if [ "${REGISTRY}" = "${SERVER_HOST}" ]; then
+            IS_SAME_HOST="true"
+          fi
+          {
+            printf 'registry=%s\n' "${REGISTRY}"
+            printf 'image=%s\n' "${IMAGE}"
+            printf 'is_same_host=%s\n' "${IS_SAME_HOST}"
+          } >> "${GITHUB_OUTPUT}"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+
+      # Only forward GITHUB_TOKEN to the Forgejo server's own registry host.
+      - name: Log into local Forgejo registry
+        if: steps.target.outputs.is_same_host == 'true'
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ${{ steps.target.outputs.registry }}
+          username: ${{ vars.REGISTRY_USER || github.actor }}
+          password: ${{ secrets.REGISTRY_TOKEN || secrets.GITHUB_TOKEN }}
+
+      - name: Require REGISTRY_TOKEN for external registry
+        if: steps.target.outputs.is_same_host != 'true'
+        env:
+          REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
+        run: |
+          if [ -z "${REGISTRY_TOKEN}" ]; then
+            echo "ERROR: secrets.REGISTRY_TOKEN must be configured for external REGISTRY_HOST." >&2
+            exit 1
+          fi
+
+      - name: Log into external container registry
+        if: steps.target.outputs.is_same_host != 'true'
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ${{ steps.target.outputs.registry }}
+          username: ${{ vars.REGISTRY_USER || github.actor }}
+          password: ${{ secrets.REGISTRY_TOKEN }}
+
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5.10.0
+        with:
+          images: ${{ steps.target.outputs.registry }}/${{ steps.target.outputs.image }}
+
+      - name: Build and push container image
+        uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25 # v5.4.0
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
