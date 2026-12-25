@@ -1,0 +1,94 @@
+name: CI E2E
+
+on:
+  workflow_dispatch:
+    inputs:
+      head_sha:
+        description: Commit SHA validated by Layer 1
+        required: false
+        type: string
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    runs-on: e2e
+    timeout-minutes: 30
+    env:
+      HEAD_SHA: ${{ inputs.head_sha || github.sha }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.head_sha || github.sha }}
+          persist-credentials: false
+
+      - name: Download and verify release binary from CI Rust
+        shell: bash
+        env:
+          REG_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
+          SERVER_URL: ${{ github.server_url }}
+          OWNER: ${{ github.repository_owner }}
+          PKG_NAME: simply_ip_exporter-ci
+        run: |
+          set -euo pipefail
+          : "${REG_TOKEN:?Missing REGISTRY_TOKEN}"
+          [[ "$HEAD_SHA" =~ ^[0-9a-fA-F]{40}$ ]] || { echo "Invalid HEAD_SHA: $HEAD_SHA" >&2; exit 1; }
+          PKG_BASE="${SERVER_URL}/api/packages/${OWNER}/generic/${PKG_NAME}/latest"
+          mkdir -p .ci-bins
+          umask 077
+          CURL_CFG="$(mktemp .ci-bins/curl.XXXXXX)"
+          trap 'rm -f -- "$CURL_CFG"' EXIT
+          chmod 600 "$CURL_CFG"
+          printf 'header = "Authorization: token %s"\n' "$REG_TOKEN" > "$CURL_CFG"
+          PKG_COMMIT="$(curl -fsS --proto '=https' --proto-redir '=https' --tlsv1.2 --globoff --max-time 30 -K "$CURL_CFG" "${PKG_BASE}/commit.txt")"
+          if [[ "${PKG_COMMIT,,}" != "${HEAD_SHA,,}" ]]; then
+            echo "ERROR: Cached CI binary commit mismatch (got '$PKG_COMMIT', expected '$HEAD_SHA')." >&2
+            exit 1
+          fi
+          curl -fsS --proto '=https' --proto-redir '=https' --tlsv1.2 --globoff --max-time 60 -K "$CURL_CFG" \
+            -o .ci-bins/simply_ip_exporter "${PKG_BASE}/simply_ip_exporter"
+          curl -fsS --proto '=https' --proto-redir '=https' --tlsv1.2 --globoff --max-time 30 -K "$CURL_CFG" \
+            -o .ci-bins/SHA256SUMS "${PKG_BASE}/SHA256SUMS"
+          (
+            cd .ci-bins
+            grep -E '^[0-9a-fA-F]{64}[ *]+simply_ip_exporter$' SHA256SUMS | sha256sum -c -
+          )
+          chmod 0755 .ci-bins/simply_ip_exporter
+          echo "EXPORTER_BIN=$(realpath .ci-bins/simply_ip_exporter)" >> "$GITHUB_ENV"
+
+      - name: Run STDD black-box API and headless UI suite reusing verified binary
+        run: |
+          PYTHONDONTWRITEBYTECODE=1 CHROMIUM_NO_SANDBOX=1 python3 -B tests_blackbox/run_blackbox.py --binary "$EXPORTER_BIN"
+
+      - name: Verify cross-repo E2E harness syntax (requires external simply_ip_vault)
+        run: |
+          bash -n scripts/test_e2e.sh
+
+      - name: Clean up internal CI binary cache on E2E failure
+        if: failure() || cancelled()
+        shell: bash
+        env:
+          TOKEN: ${{ secrets.REGISTRY_TOKEN }}
+          SERVER_URL: ${{ github.server_url }}
+          OWNER: ${{ github.repository_owner }}
+          PKG_NAME: simply_ip_exporter-ci
+        run: |
+          set -euo pipefail
+          if [[ -n "${TOKEN:-}" && "$HEAD_SHA" =~ ^[0-9a-fA-F]{40}$ ]]; then
+            PKG_BASE="${SERVER_URL}/api/packages/${OWNER}/generic/${PKG_NAME}/latest"
+            umask 077
+            CURL_CFG="$(mktemp)"
+            trap 'rm -f -- "$CURL_CFG"' EXIT
+            chmod 600 "$CURL_CFG"
+            printf 'header = "Authorization: token %s"\n' "$TOKEN" > "$CURL_CFG"
+            PKG_COMMIT="$(curl -fsS --proto '=https' --proto-redir '=https' --tlsv1.2 --globoff --max-time 30 -K "$CURL_CFG" "${PKG_BASE}/commit.txt" 2>/dev/null || true)"
+            if [[ "${PKG_COMMIT,,}" == "${HEAD_SHA,,}" ]]; then
+              curl -fsS --proto '=https' --proto-redir '=https' --tlsv1.2 --globoff --max-time 30 -X DELETE -K "$CURL_CFG" \
+                "${SERVER_URL}/api/v1/packages/${OWNER}/generic/${PKG_NAME}/latest" >/dev/null || true
+            fi
+          fi

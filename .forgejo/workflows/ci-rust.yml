@@ -1,0 +1,93 @@
+name: CI Rust
+
+on:
+  push:
+    branches: [ "master" ]
+    tags: [ 'v*.*.*' ]
+  pull_request:
+    branches: [ "master" ]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    runs-on: e2e
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Fetch dependencies
+        run: |
+          [ -f Cargo.lock ] || cargo generate-lockfile --quiet
+          cargo fetch
+
+      - name: Clippy, unit/integration/hygiene tests and single release build
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo clippy --all-targets --offline -- -D warnings
+          cargo test --offline --all-targets | awk '
+            { print }
+            /^test result:/ {
+              summaries++
+              if ($0 !~ /; 0 failed; 0 ignored;/) failed = 1
+            }
+            END {
+              if (!summaries || failed) {
+                print "Expected test summaries with zero failed and zero ignored tests." > "/dev/stderr"
+                exit 1
+              }
+            }
+          '
+          cargo build --release --offline --bins
+
+      - name: Publish single-version CI binary for Layer 2 E2E
+        if: success() && github.event_name == 'push' && github.ref == 'refs/heads/master'
+        shell: bash
+        env:
+          TOKEN: ${{ secrets.REGISTRY_TOKEN }}
+          SERVER_URL: ${{ github.server_url }}
+          OWNER: ${{ github.repository_owner }}
+          PKG_NAME: simply_ip_exporter-ci
+        run: |
+          set -euo pipefail
+          : "${TOKEN:?Missing REGISTRY_TOKEN}"
+          PKG_BASE="${SERVER_URL}/api/packages/${OWNER}/generic/${PKG_NAME}/latest"
+          umask 077
+          CURL_CFG="$(mktemp)"
+          TMP_COMMIT="$(mktemp)"
+          TMP_SUMS="$(mktemp)"
+          trap 'rm -f -- "$CURL_CFG" "$TMP_COMMIT" "$TMP_SUMS"' EXIT
+          chmod 600 "$CURL_CFG"
+          printf 'header = "Authorization: token %s"\n' "$TOKEN" > "$CURL_CFG"
+          curl -fsS --proto '=https' --proto-redir '=https' --tlsv1.2 --globoff --max-time 30 -X DELETE -K "$CURL_CFG" \
+            "${SERVER_URL}/api/v1/packages/${OWNER}/generic/${PKG_NAME}/latest" >/dev/null || true
+          printf '%s' "$GITHUB_SHA" > "$TMP_COMMIT"
+          (
+            cd "${CARGO_TARGET_DIR:-target}/release"
+            sha256sum simply_ip_exporter > "$TMP_SUMS"
+          )
+          curl -fsS --proto '=https' --proto-redir '=https' --tlsv1.2 --globoff --max-time 120 -X PUT -K "$CURL_CFG" \
+            --upload-file "${CARGO_TARGET_DIR:-target}/release/simply_ip_exporter" "${PKG_BASE}/simply_ip_exporter"
+          curl -fsS --proto '=https' --proto-redir '=https' --tlsv1.2 --globoff --max-time 30 -X PUT -K "$CURL_CFG" \
+            --upload-file "$TMP_SUMS" "${PKG_BASE}/SHA256SUMS"
+          curl -fsS --proto '=https' --proto-redir '=https' --tlsv1.2 --globoff --max-time 30 -X PUT -K "$CURL_CFG" \
+            --upload-file "$TMP_COMMIT" "${PKG_BASE}/commit.txt"
+
+      - name: Dispatch Layer 2 (CI E2E) if all peer checks passed
+        if: success() && github.event_name == 'push' && github.ref == 'refs/heads/master'
+        env:
+          API_TOKEN: ${{ github.token }}
+          REG_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
+          DISPATCH_REF: master
+          WAIT_CONTEXTS: "CI Web / web (push),CI Fmt / fmt (push),CI Audit / audit (push)"
+          DISPATCH_WORKFLOWS: "ci-e2e.yml"
+          DISPATCH_TARGET_RUN_TITLES: "CI E2E"
+        run: node scripts/ci-dispatch.mjs

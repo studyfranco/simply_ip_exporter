@@ -1,0 +1,44 @@
+name: CI Web
+
+on:
+  push:
+    branches: [ "master" ]
+    tags: [ 'v*.*.*' ]
+  pull_request:
+    branches: [ "master" ]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  web:
+    runs-on: e2e
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: HTML, CSS, SVG and JavaScript syntax
+        run: |
+          test -f static/index.html
+          test -f static/style.css
+          test -f static/app.js
+          test -f static/favicon.svg
+          node --check static/app.js
+          python3 -c "import xml.etree.ElementTree as ET; ET.parse('static/favicon.svg')"
+
+      - name: Dispatch Layer 2 (CI E2E) if all peer checks passed
+        if: success() && github.event_name == 'push' && github.ref == 'refs/heads/master'
+        env:
+          API_TOKEN: ${{ github.token }}
+          REG_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
+          DISPATCH_REF: master
+          WAIT_CONTEXTS: "CI Rust / rust (push),CI Fmt / fmt (push),CI Audit / audit (push)"
+          DISPATCH_WORKFLOWS: "ci-e2e.yml"
+          DISPATCH_TARGET_RUN_TITLES: "CI E2E"
+        run: node scripts/ci-dispatch.mjs
