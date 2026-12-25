@@ -6,9 +6,8 @@
 //! `simply_ip_vault`/`simply_hook_executor` (this crate implements a documented subset of that
 //! model, not the specification itself — see `AGENT.MD`'s "Local RBAC Model" section). Even so,
 //! centralizing the decisions every mutating key handler makes keeps them reviewable in one place
-//! and individually testable, rather than reimplemented inline per handler — the same practice
-//! this crate's own `STRUCTURAL_CONVERGENCE_REPORT.md` noted three of four `example/` ecosystem
-//! peers had already converged on.
+//! and individually testable, rather than reimplemented inline per handler — matching the shared
+//! convention across the `simply_*` ecosystem peers.
 
 use crate::entities::api_key;
 use crate::error::AppError;

@@ -231,8 +231,8 @@ GET /feed/v1/<token_secret>/list.txt
 - **No headers required.** The token embedded in the path *is* the credential.
 - Response is `text/plain; charset=utf-8`, one aggregated CIDR/address per line, sorted.
 - `filter_rfc1918` / `filter_bogons` / `filter_loopback` are applied first; the survivors are
-  merged with `ipnet::IpNet::aggregate()` (so `10.0.0.0/24` + `10.0.0.1/32` collapse to
-  `10.0.0.0/24`).
+  merged with `ipnet::IpNet::aggregate()` (so `192.0.2.0/24` + `192.0.2.1/32` collapse to
+  `192.0.2.0/24`).
 - An `ETag` (SHA-256 of the body) is always returned. A matching `If-None-Match` gets a free `304
   Not Modified` — this does **not** count against the rate limit, so a well-behaved poller that
   revalidates on every fetch is never throttled for doing so.

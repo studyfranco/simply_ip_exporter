@@ -360,7 +360,7 @@ schema was designed to avoid ever needing one. This is deliberate and must not r
 ## 🧪 Testing & Validation Standards
 
 1. **In-Memory Cache Integrity:** Assert differential updates properly merge new records, handle `include_deleted=true` soft-deletes, and parse UTC Naive ISO-8601 timestamps without disk I/O.
-2. **IP Aggregation (`ipnet`):** Verify overlapping subnets (e.g. `10.0.0.0/24` and `10.0.0.1/32`) consolidate into a single CIDR (`10.0.0.0/24`).
+2. **IP Aggregation (`ipnet`):** Verify overlapping subnets (e.g. `192.0.2.0/24` and `192.0.2.1/32`) consolidate into a single CIDR (`192.0.2.0/24`).
 3. **ETag & 304 Responses:** Assert `If-None-Match` returns `304 Not Modified` when content is unchanged.
 4. **Public Anti-DoS:** Verify source IPs querying within the 2-minute window are throttled with `429 Too Many Requests` while LRU tracking memory stays capped.
 5. **HMAC Canonical Signing:** Test inbound and outbound signed requests against invalid signatures, tampered query parameters, and replay attempts.

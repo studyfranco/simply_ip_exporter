@@ -1,7 +1,7 @@
 //! Shared, cached DNS resolution for hostname entries in trust/access-control lists.
 //!
 //! Extracted from `config::TrustedProxies` (2026-08-19) so `bound_ips` hostname support
-//! (`AGENT_NOTES.MD`, 2026-08-25) resolves names through the exact same cache and TTL policy
+//! (2026-08-25) resolves names through the exact same cache and TTL policy
 //! rather than a second, drifting reimplementation. `TrustedProxies` and every `bound_ips` check
 //! share one [`DnsResolver`] instance (`AppState::dns_resolver`, cloned from
 //! `TrustedProxies::dns_resolver()`), so a name referenced by both resolves once.

@@ -104,7 +104,7 @@ Then the very next GET /feed/v1/{token_secret}/list.txt includes the RFC1918 rec
 Public feed responses shall include a strong `ETag` header and return `304 Not Modified` when `If-None-Match` matches; when `bound_ips` is configured on an endpoint, requests from disallowed forwarded IPs (behind `TRUSTED_PROXIES`) shall fail with `403 Forbidden`.
 
 ```gherkin
-Given an endpoint restricted to bound_ips="127.0.0.1/32,10.10.0.0/16"
+Given an endpoint restricted to bound_ips="127.0.0.1/32,192.0.2.0/24"
 When a client in range sends GET /feed/v1/{token_secret}/list.txt
 Then HTTP 200 returns an ETag and repeating with If-None-Match yields HTTP 304 Not Modified
 When a trusted proxy forwards X-Forwarded-For: 198.51.100.77 outside bound_ips

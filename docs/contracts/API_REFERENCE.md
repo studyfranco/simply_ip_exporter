@@ -255,9 +255,9 @@ the secrecy of the URL.
 **Response `200`** — one aggregated CIDR/address per line, sorted, `\n`-terminated:
 
 ```
-8.8.4.4/32
-8.8.8.0/24
-2a01:4f8:1::1/128
+192.0.2.4/32
+198.51.100.0/24
+2001:db8:1::1/128
 ```
 
 The body is produced by, in order: the endpoint's `max_age_seconds` retention window (records whose

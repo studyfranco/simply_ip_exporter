@@ -3,9 +3,9 @@
 //! `INITIAL_MASTER_KEY`, which are fatal misconfigurations of a trust boundary.
 //!
 //! `TRUSTED_PROXIES` hostname support (2026-08-19) is ported from `example/simply_ip_vault`'s
-//! `TrustedProxies`/`ProxyMatcher` — see `AGENT_NOTES.MD` for why this crate now matches that
-//! design (positive/negative DNS caching, a boot grace period, background retry) rather than the
-//! simpler fail-hard-on-unresolvable-hostname scheme an earlier draft of this change used.
+//! `TrustedProxies`/`ProxyMatcher` design (positive/negative DNS caching, a boot grace period,
+//! and background retry) rather than the simpler fail-hard-on-unresolvable-hostname scheme an
+//! earlier draft of this change used.
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
@@ -614,7 +614,7 @@ mod tests {
         );
     }
 
-    /// The motivating case (`AGENT_NOTES.MD`, 2026-08-19): a Docker container name like
+    /// The motivating case (2026-08-19): a Docker container name like
     /// `traefik_tomidejetsu` is shaped like neither an address nor a CIDR, but is a well-formed
     /// hostname — accepted as a [`ProxyMatcher::Hostname`], not a startup failure.
     #[test]

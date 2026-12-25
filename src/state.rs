@@ -35,8 +35,7 @@ pub struct AppState {
     pub vault_client: Option<Arc<VaultClient>>,
     /// Cached DNS resolution for hostname `bound_ips` entries — the same [`DnsResolver`] instance
     /// backing `config.trusted_proxies`'s own hostname matchers, so a name referenced by both
-    /// resolves through one shared cache rather than two (`AGENT_NOTES.MD`: "Multi-Database &
-    /// Domain Resolution").
+    /// resolves through one shared cache rather than two.
     pub dns_resolver: DnsResolver,
 }
 

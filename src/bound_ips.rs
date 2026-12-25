@@ -2,8 +2,8 @@
 //!
 //! A comma-separated list whose entries may be a CIDR range, a bare IP address, or — since
 //! 2026-08-25 — a hostname, resolved at request time through the exact same [`DnsResolver`] cache
-//! `config::TrustedProxies` uses for `TRUSTED_PROXIES` (see `AGENT_NOTES.MD`: "Multi-Database &
-//! Domain Resolution"). An empty list means unrestricted; this module's callers always filter that
+//! `config::TrustedProxies` uses for `TRUSTED_PROXIES`. An empty list means unrestricted; this
+//! module's callers always filter that
 //! case out before it reaches here (see `middleware::auth_middleware`, `feed::serve_feed`).
 
 use std::net::IpAddr;
