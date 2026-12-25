@@ -2801,3 +2801,44 @@ async fn updating_vault_groups_clears_last_synced_at_and_evicts_cached_ips() {
         "full_sync_due must reset to true when vault_groups changes"
     );
 }
+
+#[tokio::test]
+async fn security_headers_are_present_on_all_routes() {
+    let db = setup_test_db().await;
+    let app = create_app(test_state(&db));
+    let expected_csp = "default-src 'self'; script-src 'self'; style-src 'self'; \
+img-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; \
+frame-ancestors 'none'";
+
+    for uri in ["/health", "/api/keys", "/"] {
+        let req = with_connect_info(Request::builder().method("GET").uri(uri))
+            .body(Body::empty())
+            .unwrap();
+        let resp = app.clone().oneshot(req).await.unwrap();
+        let headers = resp.headers();
+        assert_eq!(
+            headers
+                .get("content-security-policy")
+                .and_then(|v| v.to_str().ok()),
+            Some(expected_csp),
+            "missing or unexpected CSP on {uri}"
+        );
+        assert_eq!(
+            headers
+                .get("x-content-type-options")
+                .and_then(|v| v.to_str().ok()),
+            Some("nosniff"),
+            "missing or unexpected X-Content-Type-Options on {uri}"
+        );
+        assert_eq!(
+            headers.get("x-frame-options").and_then(|v| v.to_str().ok()),
+            Some("DENY"),
+            "missing or unexpected X-Frame-Options on {uri}"
+        );
+        assert_eq!(
+            headers.get("referrer-policy").and_then(|v| v.to_str().ok()),
+            Some("no-referrer"),
+            "missing or unexpected Referrer-Policy on {uri}"
+        );
+    }
+}

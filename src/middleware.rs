@@ -22,6 +22,35 @@ const TIMESTAMP_HEADER: &str = "X-Timestamp";
 /// `DefaultBodyLimit`, so the two layers can never drift apart.
 const MAX_SIGNED_BODY_BYTES: usize = crate::MAX_REQUEST_BODY_BYTES;
 
+/// Strict Content-Security-Policy matching the bundled zero-build vanilla SPA (no inline scripts,
+/// no inline styles, no external runtime assets, no framing).
+const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; script-src 'self'; style-src 'self'; \
+img-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; \
+frame-ancestors 'none'";
+
+/// Adds defense-in-depth HTTP security response headers (`Content-Security-Policy`,
+/// `X-Content-Type-Options`, `Referrer-Policy`, `X-Frame-Options`) to every response if not
+/// already set by an inner handler.
+pub async fn security_headers_middleware(req: Request<Body>, next: Next) -> Response {
+    let mut response = next.run(req).await;
+    let headers = response.headers_mut();
+    headers
+        .entry(axum::http::header::CONTENT_SECURITY_POLICY)
+        .or_insert(axum::http::HeaderValue::from_static(
+            CONTENT_SECURITY_POLICY,
+        ));
+    headers
+        .entry(axum::http::header::X_CONTENT_TYPE_OPTIONS)
+        .or_insert(axum::http::HeaderValue::from_static("nosniff"));
+    headers
+        .entry(axum::http::header::REFERRER_POLICY)
+        .or_insert(axum::http::HeaderValue::from_static("no-referrer"));
+    headers
+        .entry(axum::http::header::X_FRAME_OPTIONS)
+        .or_insert(axum::http::HeaderValue::from_static("DENY"));
+    response
+}
+
 /// The resolved client IP for the current request, inserted into request extensions.
 #[derive(Clone, Copy, Debug)]
 pub struct ClientIp(pub std::net::IpAddr);

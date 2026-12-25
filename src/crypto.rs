@@ -128,6 +128,9 @@ pub enum CryptoError {
     /// The cipher itself failed.
     #[error("Encryption failed")]
     EncryptionFailed,
+    /// Loading `EXPORTER_ENCRYPTION_KEY` from a secret file failed.
+    #[error("{0}")]
+    SecretLoad(#[from] crate::config::SecretLoadError),
 }
 
 /// How recoverable secrets are protected at rest.
@@ -152,9 +155,10 @@ impl SecretCipher {
     /// than silently falling back to plaintext.
     ///
     /// # Errors
-    /// Returns [`CryptoError::InvalidKey`] if the configured key is not valid 64-hex material.
+    /// Returns [`CryptoError::SecretLoad`] if loading the secret file fails, or
+    /// [`CryptoError::InvalidKey`] if the configured key is not valid 64-hex material.
     pub fn from_env() -> Result<Self, CryptoError> {
-        let configured = crate::config::get_secret_or_env(KEY_ENV_VAR);
+        let configured = crate::config::get_secret_or_env(KEY_ENV_VAR)?;
         match configured {
             Some(raw) => Self::from_hex_key(raw.trim()),
             None => Ok(Self::Plaintext),

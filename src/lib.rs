@@ -87,6 +87,9 @@ pub fn create_app(state: AppState) -> Router {
         .route("/feed/v1/{token_secret}/list.txt", get(feed::serve_feed))
         .nest("/api", api_routes)
         .layer(DefaultBodyLimit::max(MAX_REQUEST_BODY_BYTES))
+        .layer(axum::middleware::from_fn(
+            middleware::security_headers_middleware,
+        ))
         .layer(TraceLayer::new_for_http())
         .with_state(state)
 }

@@ -82,7 +82,7 @@ async fn bootstrap_master_key(
 
     // As with INITIAL_MASTER_KEY above: deterministic test/CI bootstrap only, so a script never
     // has to scrape the signing secret back out of stdout.
-    let signing_secret_raw = config::get_secret_or_env("INITIAL_MASTER_SIGNING_SECRET");
+    let signing_secret_raw = config::get_secret_or_env("INITIAL_MASTER_SIGNING_SECRET")?;
     let signing_secret = match config::validate_initial_master_key(signing_secret_raw.as_deref()) {
         Ok(Some(fixed)) => {
             tracing::warn!(
@@ -211,7 +211,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             std::process::exit(1);
         }
     };
-    let initial_key_raw = config::get_secret_or_env("INITIAL_MASTER_KEY");
+    let initial_key_raw = match config::get_secret_or_env("INITIAL_MASTER_KEY") {
+        Ok(raw) => raw,
+        Err(e) => {
+            tracing::error!("{e}");
+            std::process::exit(1);
+        }
+    };
     let initial_master_key = match config::validate_initial_master_key(initial_key_raw.as_deref()) {
         Ok(key) => key,
         Err(e) => {
@@ -220,8 +226,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     };
 
-    let db_url = config::get_secret_or_env("DATABASE_URL")
-        .unwrap_or_else(|| "sqlite://simply_ip_exporter.db?mode=rwc".to_owned());
+    let db_url = match config::get_secret_or_env("DATABASE_URL") {
+        Ok(Some(url)) => url,
+        Ok(None) => "sqlite://simply_ip_exporter.db?mode=rwc".to_owned(),
+        Err(e) => {
+            tracing::error!("{e}");
+            std::process::exit(1);
+        }
+    };
 
     tracing::info!("Connecting to database...");
     let db: DatabaseConnection = db::connect(&db_url).await?;
