@@ -1882,7 +1882,7 @@ fn retired_dependencies_are_absent() {
     }
     for pkg in [banned_chrono, "arrow"] {
         let output = std::process::Command::new("cargo")
-            .args(["tree", "--offline", "--target", "all", "-i", pkg])
+            .args(["tree", "--target", "all", "-i", pkg])
             .output()
             .expect("cargo tree runs");
         if output.status.success() {
@@ -1895,7 +1895,7 @@ fn retired_dependencies_are_absent() {
             let stderr = String::from_utf8_lossy(&output.stderr);
             assert!(
                 output.status.code() == Some(101) && stderr.contains("did not match any packages"),
-                "cargo tree --offline --target all -i {pkg} failed ({:?}):\n{stderr}",
+                "cargo tree --target all -i {pkg} failed ({:?}):\n{stderr}",
                 output.status.code()
             );
         }
