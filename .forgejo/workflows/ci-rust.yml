@@ -61,6 +61,8 @@ jobs:
 
       - name: Clippy, unit/integration/hygiene tests and single release build
         shell: bash
+        env:
+          CARGO_BUILD_JOBS: "4"
         run: |
           set -euo pipefail
           cargo clippy --all-targets --offline -- -D warnings
