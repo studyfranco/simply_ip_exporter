@@ -367,12 +367,34 @@ fi
 log "cargo update succeeded."
 
 log "Running cargo audit in $PROJECT_ROOT ..."
-if ! (cd "$PROJECT_ROOT" && cargo audit --deny warnings >"$WORK_DIR/exporter_audit.log" 2>&1); then
+# cargo#10801 / sea-orm 2.0.4 weak edge, uncompiled (guarded by cargo tree below)
+if ! (cd "$PROJECT_ROOT" && cargo audit --deny warnings --ignore RUSTSEC-2026-0543 >"$WORK_DIR/exporter_audit.log" 2>&1); then
     err "cargo audit detected vulnerabilities or failed:"
     cat "$WORK_DIR/exporter_audit.log" >&2
     exit 1
 fi
 log "cargo audit passed cleanly."
+
+for pkg in chrono arrow; do
+    err_file="$(mktemp)"
+    if out="$(cd "$PROJECT_ROOT" && cargo tree --target all -i "$pkg" 2>"$err_file")"; then
+        rm -f "$err_file"
+        if [ -n "$out" ]; then
+            err "Banned crate '$pkg' is compiled into the dependency graph:"
+            echo "$out" >&2
+            exit 1
+        fi
+    else
+        rc=$?
+        err_msg="$(cat "$err_file")"
+        rm -f "$err_file"
+        if [ "$rc" -ne 101 ] || [[ "$err_msg" != *"did not match any packages"* ]]; then
+            err "cargo tree --target all -i $pkg failed (rc=$rc): $err_msg"
+            exit 1
+        fi
+    fi
+done
+log "cargo tree banned-crate guard passed (chrono and arrow uncompiled)."
 
 # ── Build ────────────────────────────────────────────────────────────────────
 

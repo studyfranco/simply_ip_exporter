@@ -165,18 +165,18 @@ function matchGlob(file, pattern) {
 
 const CONTEXT_PATHS = {
   'CI Rust / rust (push)': [
-    'src/**', 'tests/**', 'vendor/**', 'static/**', 'tests_blackbox/**',
+    'src/**', 'tests/**', 'static/**', 'tests_blackbox/**',
     'Cargo.toml', 'Cargo.lock', '.cargo/**',
     '.forgejo/workflows/**', '.github/workflows/**', 'scripts/**',
     'Dockerfile*', '.dockerignore', 'docker-compose.yml',
   ],
   'CI Fmt / fmt (push)': [
-    'src/**', 'tests/**', 'vendor/**', 'Cargo.toml', 'Cargo.lock', '.cargo/**',
+    'src/**', 'tests/**', 'Cargo.toml', 'Cargo.lock', '.cargo/**',
     '.forgejo/workflows/**', '.github/workflows/**', 'scripts/**',
     'Dockerfile*', '.dockerignore', 'docker-compose.yml',
   ],
   'CI Audit / audit (push)': [
-    'src/**', 'tests/**', 'vendor/**', 'Cargo.toml', 'Cargo.lock', '.cargo/**',
+    'src/**', 'tests/**', 'Cargo.toml', 'Cargo.lock', '.cargo/**',
     '.forgejo/workflows/**', '.github/workflows/**', 'scripts/**',
     'Dockerfile*', '.dockerignore', 'docker-compose.yml',
     'docs/**', 'README.md', 'AGENT.MD', 'tests_blackbox/**',

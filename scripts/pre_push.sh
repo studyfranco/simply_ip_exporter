@@ -22,8 +22,23 @@ cargo test | awk '
     }
 '
 [ -f Cargo.lock ] || cargo generate-lockfile --quiet
-cargo audit --deny warnings
-! cargo tree -i chrono >/dev/null 2>&1
+# cargo#10801 / sea-orm 2.0.4 weak edge, uncompiled (guarded by cargo tree below)
+cargo audit --deny warnings --ignore RUSTSEC-2026-0543
+for pkg in chrono arrow; do
+    err_file="$(mktemp)"
+    if out="$(cargo tree --target all -i "$pkg" 2>"$err_file")"; then
+        rm -f "$err_file"
+        test -z "$out" || { echo "ERROR: $pkg is compiled:" >&2; echo "$out" >&2; exit 1; }
+    else
+        rc=$?
+        err_msg="$(cat "$err_file")"
+        rm -f "$err_file"
+        if [ "$rc" -ne 101 ] || [[ "$err_msg" != *"did not match any packages"* ]]; then
+            echo "ERROR: cargo tree --target all -i $pkg failed (rc=$rc): $err_msg" >&2
+            exit 1
+        fi
+    fi
+done
 bash -n scripts/test_e2e.sh
 bash -n scripts/verify_convergence.sh
 PYTHONDONTWRITEBYTECODE=1 python3 -B -m py_compile tests_blackbox/*.py

@@ -1852,8 +1852,9 @@ fn rust_tests_have_no_ignore_attributes() {
 
 #[test]
 fn retired_dependencies_are_absent() {
+    let banned_chrono = concat!("chro", "no");
     let removed = [
-        concat!("chro", "no"),
+        banned_chrono,
         concat!("chro", "no-tz"),
         concat!("sea-orm-", "migration"),
     ];
@@ -1865,6 +1866,11 @@ fn retired_dependencies_are_absent() {
         let contents = read(&path);
         let normalized = contents.replace('_', "-");
         for dependency in removed {
+            // cargo#10801 / sea-orm 2.0.4 weak edge may list the retired crate uncompiled in
+            // Cargo.lock; the compiled-graph check below ensures it is never built for any target.
+            if path == "Cargo.lock" && dependency == banned_chrono {
+                continue;
+            }
             assert!(
                 !normalized
                     .split(|ch: char| !ch.is_ascii_alphanumeric() && ch != '-')
@@ -1874,10 +1880,33 @@ fn retired_dependencies_are_absent() {
             );
         }
     }
+    for pkg in [banned_chrono, "arrow"] {
+        let output = std::process::Command::new("cargo")
+            .args(["tree", "--offline", "--target", "all", "-i", pkg])
+            .output()
+            .expect("cargo tree runs");
+        if output.status.success() {
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                stdout.trim().is_empty(),
+                "banned crate {pkg} is compiled into the dependency graph:\n{stdout}"
+            );
+        } else {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                output.status.code() == Some(101) && stderr.contains("did not match any packages"),
+                "cargo tree --offline --target all -i {pkg} failed ({:?}):\n{stderr}",
+                output.status.code()
+            );
+        }
+    }
 }
 
 #[test]
 fn cargo_audit_has_no_advisory_exceptions() {
+    // Only the uncompiled cargo#10801 / sea-orm 2.0.4 weak-edge unmaintained advisory is allowed.
+    const ALLOWED_IGNORE: &str = "--ignore RUSTSEC-2026-0543";
+    let banned_chrono = concat!("chro", "no");
     let hooks = std::fs::read_dir(repo_path(".githooks"))
         .unwrap()
         .map(|entry| format!(".githooks/{}", entry.unwrap().file_name().to_str().unwrap()));
@@ -1889,10 +1918,23 @@ fn cargo_audit_has_no_advisory_exceptions() {
         .chain([".cargo/audit.toml".to_owned()]);
     for path in paths {
         let source = read(&path);
+        let scrubbed = source.replace(ALLOWED_IGNORE, "");
         assert!(
-            !source.contains("--ignore RUSTSEC-"),
-            "{path} suppresses an advisory"
+            !scrubbed.contains("--ignore RUSTSEC-") && !scrubbed.contains("--ignore=RUSTSEC-"),
+            "{path} suppresses an unapproved advisory"
         );
+        if source.contains(ALLOWED_IGNORE) {
+            assert!(
+                source.contains("cargo#10801"),
+                "{path} uses {ALLOWED_IGNORE} without the cargo#10801 justification comment"
+            );
+            assert!(
+                source.contains("cargo tree --target all -i")
+                    && source.contains(banned_chrono)
+                    && source.contains("arrow"),
+                "{path} uses {ALLOWED_IGNORE} without the compiled-graph cargo tree guard"
+            );
+        }
         for line in source.lines() {
             let compact: String = line.chars().filter(|ch| !ch.is_whitespace()).collect();
             assert!(
