@@ -8,11 +8,12 @@ mod m20260825_075608_add_vault_group_permissions;
 mod m20260826_231500_add_endpoint_max_age_seconds;
 mod m20261109_000001_add_performance_indexes;
 mod m20261110_220000_add_lookup_indexes;
+mod m20261229_000001_normalize_sqlite_timestamps;
 mod runner;
 
 use runner::Migration;
 
-fn migrations<C: ConnectionTrait>() -> [(&'static str, Box<dyn Migration<C>>); 6] {
+fn migrations<C: ConnectionTrait>() -> [(&'static str, Box<dyn Migration<C>>); 7] {
     [
         (
             "m20260811_115204_initial_schema",
@@ -37,6 +38,10 @@ fn migrations<C: ConnectionTrait>() -> [(&'static str, Box<dyn Migration<C>>); 6
         (
             "m20261110_220000_add_lookup_indexes",
             Box::new(m20261110_220000_add_lookup_indexes::Migration),
+        ),
+        (
+            "m20261229_000001_normalize_sqlite_timestamps",
+            Box::new(m20261229_000001_normalize_sqlite_timestamps::Migration),
         ),
     ]
 }

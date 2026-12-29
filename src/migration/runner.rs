@@ -244,6 +244,7 @@ mod tests {
                 "m20260826_231500_add_endpoint_max_age_seconds",
                 "m20261109_000001_add_performance_indexes",
                 "m20261110_220000_add_lookup_indexes",
+                "m20261229_000001_normalize_sqlite_timestamps",
             ]
         );
 

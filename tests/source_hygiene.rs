@@ -1882,20 +1882,27 @@ fn retired_dependencies_are_absent() {
     }
     for pkg in [banned_chrono, "arrow"] {
         let output = std::process::Command::new("cargo")
-            .args(["tree", "--target", "all", "-i", pkg])
+            .env("CARGO_TERM_COLOR", "never")
+            .args([
+                "tree", "--prefix", "none", "--format", "{p}", "--target", "all", "-i", pkg,
+            ])
             .output()
             .expect("cargo tree runs");
+        let stderr = String::from_utf8_lossy(&output.stderr);
         if output.status.success() {
             let stdout = String::from_utf8_lossy(&output.stdout);
             assert!(
                 stdout.trim().is_empty(),
                 "banned crate {pkg} is compiled into the dependency graph:\n{stdout}"
             );
+            assert!(
+                stderr.contains("warning: nothing to print."),
+                "unexpected empty cargo tree output for {pkg} (stderr):\n{stderr}"
+            );
         } else {
-            let stderr = String::from_utf8_lossy(&output.stderr);
             assert!(
                 output.status.code() == Some(101) && stderr.contains("did not match any packages"),
-                "cargo tree --target all -i {pkg} failed ({:?}):\n{stderr}",
+                "cargo tree --prefix none --format '{{p}}' --target all -i {pkg} failed ({:?}):\n{stderr}",
                 output.status.code()
             );
         }
@@ -1906,7 +1913,12 @@ fn retired_dependencies_are_absent() {
 fn cargo_audit_has_no_advisory_exceptions() {
     // Only the uncompiled cargo#10801 / sea-orm 2.0.4 weak-edge unmaintained advisory is allowed.
     const ALLOWED_IGNORE: &str = "--ignore RUSTSEC-2026-0543";
-    let banned_chrono = concat!("chro", "no");
+    let chrono_guard = concat!(
+        "cargo tree --prefix none --format '{p}' --target all -i ",
+        "chro",
+        "no"
+    );
+    let arrow_guard = "cargo tree --prefix none --format '{p}' --target all -i arrow";
     let hooks = std::fs::read_dir(repo_path(".githooks"))
         .unwrap()
         .map(|entry| format!(".githooks/{}", entry.unwrap().file_name().to_str().unwrap()));
@@ -1929,10 +1941,8 @@ fn cargo_audit_has_no_advisory_exceptions() {
                 "{path} uses {ALLOWED_IGNORE} without the cargo#10801 justification comment"
             );
             assert!(
-                source.contains("cargo tree --target all -i")
-                    && source.contains(banned_chrono)
-                    && source.contains("arrow"),
-                "{path} uses {ALLOWED_IGNORE} without the compiled-graph cargo tree guard"
+                source.contains(chrono_guard) && source.contains(arrow_guard),
+                "{path} uses {ALLOWED_IGNORE} without both strict cargo tree guards"
             );
         }
         for line in source.lines() {

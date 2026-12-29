@@ -366,35 +366,45 @@ if ! (cd "$PROJECT_ROOT" && cargo update >"$WORK_DIR/exporter_update.log" 2>&1);
 fi
 log "cargo update succeeded."
 
+[ -f "$PROJECT_ROOT/Cargo.lock" ] || (cd "$PROJECT_ROOT" && cargo generate-lockfile --quiet)
+check_uncompiled() {
+    local label="$1"; shift
+    local out err_file err rc
+    err_file="$(mktemp)"
+    if out="$(cd "$PROJECT_ROOT" && CARGO_TERM_COLOR=never "$@" 2>"$err_file")"; then
+        err="$(cat "$err_file")"
+        rm -f -- "$err_file"
+        if [[ -n "$out" ]]; then
+            err "Forbidden dependency '${label}' detected in dependency tree:"
+            echo "$out" >&2
+            exit 1
+        fi
+        if [[ "$err" != *"warning: nothing to print."* ]]; then
+            err "Unexpected empty output from '$*' (stderr: $err)"
+            exit 1
+        fi
+    else
+        rc=$?
+        err="$(cat "$err_file")"
+        rm -f -- "$err_file"
+        if [[ "$rc" -ne 101 || "$err" != *"did not match any packages"* ]]; then
+            err "Unexpected '$*' failure (rc=$rc): $err"
+            exit 1
+        fi
+    fi
+}
+check_uncompiled chrono cargo tree --prefix none --format '{p}' --target all -i chrono
+check_uncompiled arrow cargo tree --prefix none --format '{p}' --target all -i arrow
+log "cargo tree banned-crate guard passed (chrono and arrow uncompiled)."
+
 log "Running cargo audit in $PROJECT_ROOT ..."
-# cargo#10801 / sea-orm 2.0.4 weak edge, uncompiled (guarded by cargo tree below)
+# cargo#10801 / sea-orm 2.0.4 weak edge, uncompiled (guarded by cargo tree above)
 if ! (cd "$PROJECT_ROOT" && cargo audit --deny warnings --ignore RUSTSEC-2026-0543 >"$WORK_DIR/exporter_audit.log" 2>&1); then
     err "cargo audit detected vulnerabilities or failed:"
     cat "$WORK_DIR/exporter_audit.log" >&2
     exit 1
 fi
 log "cargo audit passed cleanly."
-
-for pkg in chrono arrow; do
-    err_file="$(mktemp)"
-    if out="$(cd "$PROJECT_ROOT" && cargo tree --target all -i "$pkg" 2>"$err_file")"; then
-        rm -f "$err_file"
-        if [ -n "$out" ]; then
-            err "Banned crate '$pkg' is compiled into the dependency graph:"
-            echo "$out" >&2
-            exit 1
-        fi
-    else
-        rc=$?
-        err_msg="$(cat "$err_file")"
-        rm -f "$err_file"
-        if [ "$rc" -ne 101 ] || [[ "$err_msg" != *"did not match any packages"* ]]; then
-            err "cargo tree --target all -i $pkg failed (rc=$rc): $err_msg"
-            exit 1
-        fi
-    fi
-done
-log "cargo tree banned-crate guard passed (chrono and arrow uncompiled)."
 
 # ── Build ────────────────────────────────────────────────────────────────────
 

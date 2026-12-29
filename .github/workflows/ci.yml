@@ -39,23 +39,36 @@ jobs:
       - name: Dependency audit and banned-crate check
         run: |
           [ -f Cargo.lock ] || cargo generate-lockfile --quiet
-          # cargo#10801 / sea-orm 2.0.4 weak edge, uncompiled (guarded by cargo tree below)
-          cargo audit --deny warnings --ignore RUSTSEC-2026-0543
-          for pkg in chrono arrow; do
+          check_uncompiled() {
+            local label="$1"; shift
+            local out err_file err rc
             err_file="$(mktemp)"
-            if out="$(cargo tree --target all -i "$pkg" 2>"$err_file")"; then
-              rm -f "$err_file"
-              test -z "$out" || { echo "ERROR: $pkg is compiled:" >&2; echo "$out" >&2; exit 1; }
+            if out="$(CARGO_TERM_COLOR=never "$@" 2>"$err_file")"; then
+              err="$(cat "$err_file")"
+              rm -f -- "$err_file"
+              if [[ -n "$out" ]]; then
+                echo "Forbidden dependency '${label}' detected in dependency tree:" >&2
+                echo "$out" >&2
+                exit 1
+              fi
+              if [[ "$err" != *"warning: nothing to print."* ]]; then
+                echo "Unexpected empty output from '$*' (stderr: $err)" >&2
+                exit 1
+              fi
             else
               rc=$?
-              err_msg="$(cat "$err_file")"
-              rm -f "$err_file"
-              if [ "$rc" -ne 101 ] || [[ "$err_msg" != *"did not match any packages"* ]]; then
-                echo "ERROR: cargo tree --target all -i $pkg failed (rc=$rc): $err_msg" >&2
+              err="$(cat "$err_file")"
+              rm -f -- "$err_file"
+              if [[ "$rc" -ne 101 || "$err" != *"did not match any packages"* ]]; then
+                echo "Unexpected '$*' failure (rc=$rc): $err" >&2
                 exit 1
               fi
             fi
-          done
+          }
+          check_uncompiled chrono cargo tree --prefix none --format '{p}' --target all -i chrono
+          check_uncompiled arrow cargo tree --prefix none --format '{p}' --target all -i arrow
+          # cargo#10801 / sea-orm 2.0.4 weak edge, uncompiled (guarded by cargo tree above)
+          cargo audit --deny warnings --ignore RUSTSEC-2026-0543
 
       - name: Black-box Python syntax and STDD REQ traceability check
         run: |
