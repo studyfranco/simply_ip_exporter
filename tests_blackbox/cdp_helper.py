@@ -23,7 +23,9 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+import urllib.error
 import urllib.request
 from typing import Any
 
@@ -273,6 +275,8 @@ class HeadlessChromium:
         self.proc: subprocess.Popen[str] | None = None
         self.debug_port: int | None = None
         self.page: CDPPage | None = None
+        self._drain_stop = threading.Event()
+        self._drain_thread: threading.Thread | None = None
 
     def __enter__(self) -> CDPPage:
         args = [
@@ -281,6 +285,7 @@ class HeadlessChromium:
             "--disable-gpu",
             "--no-proxy-server",
             "--disable-dev-shm-usage",
+            "--password-store=basic",
             "--remote-debugging-port=0",
             f"--user-data-dir={self.user_data_dir}",
             "--no-first-run",
@@ -292,7 +297,8 @@ class HeadlessChromium:
             args.insert(2, "--no-sandbox")
 
         env = os.environ.copy()
-        env["DBUS_SESSION_BUS_ADDRESS"] = "/dev/null"
+        # Clear inherited desktop D-Bus socket so headless Chromium does not stall on startup.
+        env["DBUS_SESSION_BUS_ADDRESS"] = ""
         self.proc = subprocess.Popen(
             args,
             stdout=subprocess.PIPE,
@@ -304,7 +310,7 @@ class HeadlessChromium:
             fd = self.proc.stdout.fileno()
             buf = bytearray()
             recent_lines: list[str] = []
-            deadline = time.monotonic() + 15.0
+            deadline = time.monotonic() + 45.0
             while time.monotonic() < deadline:
                 rem = max(0.05, deadline - time.monotonic())
                 ready, _, _ = select.select([fd], [], [], min(rem, 0.25))
@@ -342,11 +348,67 @@ class HeadlessChromium:
                 tail = " | ".join(recent_lines[-10:])
                 raise RuntimeError(f"Timed out waiting for Chromium DevTools port: {tail}")
 
+            # Continuously drain stdout/stderr so Chromium cannot stall on a full pipe.
+            # Guard recent_lines with a lock and join the thread before closing stdout.
+            lines_lock = threading.Lock()
+            stop_event = self._drain_stop
+            stop_event.clear()
+            stream = self.proc.stdout
+
+            def _drain_output() -> None:
+                drain_buf = bytearray()
+                while not stop_event.is_set():
+                    try:
+                        ready_drain, _, _ = select.select([stream], [], [], 0.25)
+                    except (OSError, ValueError):
+                        break
+                    if not ready_drain:
+                        continue
+                    try:
+                        chunk = os.read(stream.fileno(), 4096)
+                    except (OSError, ValueError):
+                        break
+                    if not chunk:
+                        break
+                    drain_buf.extend(chunk)
+                    while b"\n" in drain_buf:
+                        raw_ln, _, rest_ln = drain_buf.partition(b"\n")
+                        drain_buf = bytearray(rest_ln)
+                        decoded = raw_ln.decode("utf-8", errors="replace").strip()
+                        with lines_lock:
+                            recent_lines.append(decoded)
+                            if len(recent_lines) > 20:
+                                del recent_lines[:-20]
+
+            self._drain_thread = threading.Thread(target=_drain_output, daemon=True)
+            self._drain_thread.start()
+
             opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-            with opener.open(
-                f"http://127.0.0.1:{self.debug_port}/json/list", timeout=5
-            ) as resp:
-                targets = json.loads(resp.read().decode("utf-8"))
+            json_url = f"http://127.0.0.1:{self.debug_port}/json/list"
+            json_deadline = time.monotonic() + 20.0
+            targets: Any = None
+            last_err: Exception | None = None
+            while time.monotonic() < json_deadline:
+                if self.proc.poll() is not None:
+                    with lines_lock:
+                        tail = " | ".join(recent_lines[-10:])
+                    raise RuntimeError(
+                        f"Chromium exited before /json/list was ready (code {self.proc.returncode}): {tail}"
+                    )
+                req_timeout = min(5.0, max(0.5, json_deadline - time.monotonic()))
+                try:
+                    with opener.open(json_url, timeout=req_timeout) as resp:
+                        targets = json.loads(resp.read().decode("utf-8"))
+                    break
+                except (TimeoutError, urllib.error.URLError, OSError, json.JSONDecodeError) as exc:
+                    last_err = exc
+                    time.sleep(0.2)
+            if not isinstance(targets, list):
+                with lines_lock:
+                    tail = " | ".join(recent_lines[-10:])
+                raise RuntimeError(
+                    f"Timed out querying Chromium /json/list: {last_err}; tail={tail}"
+                )
             page_targets = [
                 t for t in targets if t.get("type") == "page" and t.get("webSocketDebuggerUrl")
             ]
@@ -389,6 +451,10 @@ class HeadlessChromium:
                     except OSError:
                         pass
                     self.proc.wait(timeout=5)
+            self._drain_stop.set()
+            if self._drain_thread is not None:
+                self._drain_thread.join(timeout=2.0)
+                self._drain_thread = None
             if self.proc.stdout is not None:
                 try:
                     self.proc.stdout.close()
